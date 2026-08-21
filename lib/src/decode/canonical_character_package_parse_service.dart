@@ -166,6 +166,14 @@ class CanonicalCharacterPackageParseService {
       systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
+      depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
+      talkativeness: _readTalkativenessValue(characterJson['talkativeness']),
+      creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
+      creatorNotesMultilingual:
+          (characterJson['creator_notes_multilingual'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      characterVersion: _readCharacterVersionValue(characterJson),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
           .map((item) => item.toString())
           .toList(growable: false),
@@ -180,13 +188,6 @@ class CanonicalCharacterPackageParseService {
             id: _uuid.v4(),
             characterId: characterId,
             creatorUserId: (authorshipJson['creator_user_id'] ?? '').toString(),
-            creatorNotes: (authorshipJson['creator_notes'] ?? '').toString(),
-            creatorNotesMultilingual:
-                (authorshipJson['creator_notes_multilingual'] as Map?)
-                    ?.cast<String, dynamic>() ??
-                const <String, dynamic>{},
-            sourceCharacterVersion:
-                (authorshipJson['source_character_version'] ?? '').toString(),
             createdAt: now,
             updatedAt: now,
           );
@@ -365,6 +366,14 @@ class CanonicalCharacterPackageParseService {
       systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
+      depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
+      talkativeness: _readTalkativenessValue(characterJson['talkativeness']),
+      creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
+      creatorNotesMultilingual:
+          (characterJson['creator_notes_multilingual'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      characterVersion: _readCharacterVersionValue(characterJson),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
           .map((item) => item.toString())
           .toList(growable: false),
@@ -385,13 +394,6 @@ class CanonicalCharacterPackageParseService {
             id: (authorshipJson['id'] ?? _uuid.v4()).toString(),
             characterId: character.id,
             creatorUserId: (authorshipJson['creator_user_id'] ?? '').toString(),
-            creatorNotes: (authorshipJson['creator_notes'] ?? '').toString(),
-            creatorNotesMultilingual:
-                (authorshipJson['creator_notes_multilingual'] as Map?)
-                    ?.cast<String, dynamic>() ??
-                const <String, dynamic>{},
-            sourceCharacterVersion:
-                (authorshipJson['source_character_version'] ?? '').toString(),
             createdAt:
                 DateTime.tryParse(
                   (authorshipJson['created_at'] ?? '').toString(),
@@ -540,6 +542,11 @@ class CanonicalCharacterPackageParseService {
     Map<String, dynamic> json,
   ) {
     final source = mapOrNull(json['data']) ?? json;
+    // v2/v3 file protocol edge: `talkativeness` / `depth_prompt` live under
+    // `data.extensions` in the file, while Starry keeps them as first-class
+    // character fields. Normalize to the internal wording right here so no
+    // downstream layer ever sees `extensions`.
+    final extensions = mapOrNull(source['extensions']) ?? const <String, dynamic>{};
     return <String, dynamic>{
       'name': (source['name'] ?? source['char_name'] ?? '').toString(),
       'nickname': (source['nickname'] ?? '').toString(),
@@ -558,6 +565,14 @@ class CanonicalCharacterPackageParseService {
       'system_prompt': (source['system_prompt'] ?? '').toString(),
       'post_history_instructions': (source['post_history_instructions'] ?? '')
           .toString(),
+      'depth_prompt': extensions['depth_prompt'] ?? source['depth_prompt'],
+      'talkativeness': extensions['talkativeness'] ?? source['talkativeness'],
+      'creator_notes': (source['creator_notes'] ?? '').toString(),
+      'creator_notes_multilingual':
+          (source['creator_notes_multilingual'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      'character_version': (source['character_version'] ?? '').toString(),
       'tags': (source['tags'] as List<dynamic>? ?? const []),
       if (mapOrNull(source['character_book']) != null)
         'character_book': mapOrNull(source['character_book']),
@@ -570,13 +585,6 @@ class CanonicalCharacterPackageParseService {
     final source = mapOrNull(json['data']) ?? json;
     return <String, dynamic>{
       'creator_user_id': (source['creator_user_id'] ?? '').toString(),
-      'creator_notes': (source['creator_notes'] ?? '').toString(),
-      'creator_notes_multilingual':
-          (source['creator_notes_multilingual'] as Map?)
-              ?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
-      'source_character_version': (source['character_version'] ?? '')
-          .toString(),
     };
   }
 
@@ -925,9 +933,35 @@ class CanonicalCharacterPackageParseService {
   }
 
   bool _isEmptyAuthorship(Map<String, dynamic> json) {
-    return (json['creator_user_id'] ?? '').toString().trim().isEmpty &&
-        (json['creator_notes'] ?? '').toString().trim().isEmpty &&
-        ((json['creator_notes_multilingual'] as Map?)?.isEmpty ?? true) &&
-        (json['source_character_version'] ?? '').toString().trim().isEmpty;
+    // Authorship carries provenance only; creator notes / character version are
+    // part of the character card body now (see character-manifest contract).
+    return (json['creator_user_id'] ?? '').toString().trim().isEmpty;
+  }
+
+  /// Reads a depth prompt from the Starry internal object shape
+  /// (`{text, depth, role}`) or the v3 file wording (`{prompt, depth, role}`).
+  CharacterDepthPrompt? _readDepthPromptValue(dynamic raw) {
+    final json = mapOrNull(raw);
+    if (json != null) {
+      final prompt = CharacterDepthPrompt.fromJson(json);
+      return prompt.text.trim().isEmpty ? null : prompt;
+    }
+    final text = (raw ?? '').toString();
+    if (text.trim().isEmpty) return null;
+    return CharacterDepthPrompt(text: text);
+  }
+
+  /// Group-chat speaking eagerness, clamped to 0.0 - 1.0 (default 0.5).
+  double _readTalkativenessValue(dynamic raw) {
+    final parsed = raw is num
+        ? raw.toDouble()
+        : double.tryParse((raw ?? '').toString());
+    if (parsed == null || parsed.isNaN) return 0.5;
+    return parsed.clamp(0.0, 1.0).toDouble();
+  }
+
+  String _readCharacterVersionValue(Map<String, dynamic> json) {
+    final raw = (json['character_version'] ?? '').toString().trim();
+    return raw.isEmpty ? '1.0' : raw;
   }
 }
