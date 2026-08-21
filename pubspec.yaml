@@ -1,0 +1,29 @@
+name: starry_character_card_codec
+description: >-
+  Character-card and world-book format codec extracted from Starry (Block E).
+  Converts bytes <-> domain models for the supported exchange formats
+  (PNG chara chunk, CharX, JSON, and the self-contained .starry package).
+  Host-agnostic: no Flutter, no Riverpod, no DB. Persistence, transactions,
+  id remapping and asset writes stay in the host application's use cases.
+  The schema/ module is the single source of truth for the .starry package
+  contract shared by decode/ and encode/.
+version: 0.1.0-dev
+publish_to: none
+
+environment:
+  sdk: ^3.9.2
+
+dependencies:
+  archive: ^4.0.9
+  crypto: ^3.0.3
+  image: ^4.8.0
+  path: ^1.9.0
+  uuid: ^4.5.1
+  starry_domain_entities:
+    path: ../starry_domain_entities
+  starry_prompt_compiler:
+    path: ../Starry-Prompt-Compiler
+
+dev_dependencies:
+  lints: ^5.1.1
+  test: ^1.25.0

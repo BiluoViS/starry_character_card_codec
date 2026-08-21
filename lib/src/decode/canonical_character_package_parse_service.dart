@@ -1,0 +1,933 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'package:starry_domain_entities/starry_domain_entities.dart';
+import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:uuid/uuid.dart';
+
+import '../schema/starry_package_schema.dart';
+import 'decode_utils.dart';
+
+class ParsedCanonicalCharacterPackage {
+  const ParsedCanonicalCharacterPackage({
+    required this.presetId,
+    required this.character,
+    required this.authorship,
+    required this.worldbooks,
+    required this.assets,
+    required this.packagedAssetPayloads,
+    required this.live2dAliasMappings,
+    required this.live2dBindings,
+    required this.layeredSpriteMappings,
+    required this.suggestedPresetName,
+    required this.suggestedPresetSlug,
+    required this.suggestedPresetDescription,
+    required this.relations,
+    required this.sourceFormat,
+    required this.mediaType,
+    required this.size,
+    required this.originalFilename,
+    required this.subjectSha256,
+    required this.normalizedCharacterJson,
+    required this.normalizedAuthorshipJson,
+    required this.normalizedWorldbooksJson,
+    required this.normalizedAssetsJson,
+    required this.normalizedMappingsJson,
+    this.avatarBytes,
+    this.avatarExtension,
+  });
+
+  final String presetId;
+  final Character character;
+  final CharacterAuthorship? authorship;
+  final List<Worldbook> worldbooks;
+  final List<AssetDescriptor> assets;
+  final List<PackagedAssetPayload> packagedAssetPayloads;
+  final List<Live2dAliasMapping> live2dAliasMappings;
+  final List<Live2dBinding> live2dBindings;
+  final List<LayeredSpriteMapping> layeredSpriteMappings;
+  final String suggestedPresetName;
+  final String suggestedPresetSlug;
+  final String suggestedPresetDescription;
+  final List<CharacterPresetRelation> relations;
+  final String sourceFormat;
+  final String mediaType;
+  final int size;
+  final String originalFilename;
+  final String subjectSha256;
+  final Map<String, dynamic> normalizedCharacterJson;
+  final Map<String, dynamic> normalizedAuthorshipJson;
+  final List<Map<String, dynamic>> normalizedWorldbooksJson;
+  final List<Map<String, dynamic>> normalizedAssetsJson;
+  final Map<String, dynamic> normalizedMappingsJson;
+  final Uint8List? avatarBytes;
+  final String? avatarExtension;
+}
+
+/// Decodes a character package (`.starry` / `.png` / `.charx` / `.json`) into a
+/// canonical, DB-ready [ParsedCanonicalCharacterPackage].
+///
+/// This is a pure "bytes -> data model" transform: it performs no persistence,
+/// no ID remapping against existing rows, and no asset writes. Time and identity
+/// are injected ([Clock], [Uuid]) so callers/tests get deterministic output.
+class CanonicalCharacterPackageParseService {
+  CanonicalCharacterPackageParseService({Uuid? uuid, Clock? clock})
+    : _uuid = uuid ?? const Uuid(),
+      _clock = clock ?? const SystemClock();
+
+  final Uuid _uuid;
+  final Clock _clock;
+
+  Future<ParsedCanonicalCharacterPackage> parse(String filePath) async {
+    final file = File(filePath);
+    final bytes = await file.readAsBytes();
+    final lowerPath = filePath.toLowerCase();
+    if (lowerPath.endsWith('.starry')) {
+      return _parseStarryArchive(
+        bytes,
+        originalFilename: file.uri.pathSegments.last,
+      );
+    }
+
+    Map<String, dynamic> rawJson;
+    Uint8List? avatarBytes;
+    String? avatarExtension;
+    if (lowerPath.endsWith('.png')) {
+      final encoded = extractPngTextChunk(bytes, 'chara');
+      if (encoded == null || encoded.isEmpty) {
+        throw const FormatException('No character data found in PNG');
+      }
+      rawJson = decodeJsonObject(base64Decode(encoded), 'PNG chara chunk');
+      avatarBytes = bytes;
+      avatarExtension = '.png';
+    } else if (lowerPath.endsWith('.charx')) {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      ArchiveFile? cardFile;
+      ArchiveFile? avatarFile;
+      for (final file in archive) {
+        if (!file.isFile) continue;
+        if (file.name == 'card.json') {
+          cardFile = file;
+        } else if (looksLikeImage(file.name) && avatarFile == null) {
+          avatarFile = file;
+        }
+      }
+      if (cardFile == null) {
+        throw const FormatException('No card.json found in CharX archive');
+      }
+      rawJson = decodeJsonObject(
+        cardFile.content as List<int>,
+        'CharX card.json',
+      );
+      if (avatarFile != null) {
+        avatarBytes = Uint8List.fromList(avatarFile.content as List<int>);
+        avatarExtension = extensionFromFileName(avatarFile.name);
+      }
+    } else if (lowerPath.endsWith('.json')) {
+      rawJson = decodeJsonObject(bytes, 'JSON card');
+    } else {
+      throw FormatException('Unsupported import format: $filePath');
+    }
+
+    final now = _clock.now();
+    final characterId = _uuid.v4();
+    final characterJson = _normalizeLegacyCharacterJson(rawJson);
+    final authorshipJson = _normalizeLegacyAuthorshipJson(rawJson);
+    final embeddedWorldbookJson = mapOrNull(characterJson['character_book']);
+    final worldbooks = embeddedWorldbookJson == null
+        ? const <Worldbook>[]
+        : <Worldbook>[
+            _worldbookFromJson(
+              embeddedWorldbookJson,
+              id: _uuid.v4(),
+              ownerUserId: 'local',
+              now: now,
+            ),
+          ];
+
+    final character = Character(
+      id: characterId,
+      ownerUserId: 'local',
+      name: (characterJson['name'] ?? '').toString(),
+      nickname: (characterJson['nickname'] ?? '').toString(),
+      description: (characterJson['description'] ?? '').toString(),
+      personality: (characterJson['personality'] ?? '').toString(),
+      scenario: (characterJson['scenario'] ?? '').toString(),
+      firstMessage: (characterJson['first_message'] ?? '').toString(),
+      alternateGreetings:
+          (characterJson['alternate_greetings'] as List<dynamic>? ?? const [])
+              .map((item) => item.toString())
+              .toList(growable: false),
+      exampleMessages: (characterJson['example_messages'] ?? '').toString(),
+      systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
+      postHistoryInstructions:
+          (characterJson['post_history_instructions'] ?? '').toString(),
+      tags: (characterJson['tags'] as List<dynamic>? ?? const [])
+          .map((item) => item.toString())
+          .toList(growable: false),
+      isSystem: false,
+      visibilityScope: 'private',
+      createdAt: now,
+      updatedAt: now,
+    );
+    final authorship = _isEmptyAuthorship(authorshipJson)
+        ? null
+        : CharacterAuthorship(
+            id: _uuid.v4(),
+            characterId: characterId,
+            creatorUserId: (authorshipJson['creator_user_id'] ?? '').toString(),
+            creatorNotes: (authorshipJson['creator_notes'] ?? '').toString(),
+            creatorNotesMultilingual:
+                (authorshipJson['creator_notes_multilingual'] as Map?)
+                    ?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+            sourceCharacterVersion:
+                (authorshipJson['source_character_version'] ?? '').toString(),
+            createdAt: now,
+            updatedAt: now,
+          );
+    final relations = worldbooks
+        .map(
+          (worldbook) => CharacterPresetRelation(
+            id: _uuid.v4(),
+            presetId: '',
+            targetType: 'worldbook',
+            targetId: worldbook.id,
+            role: 'lore',
+            profile: 'default',
+            enabled: true,
+            sortOrder: 0,
+            isPrimary: false,
+            exportIncluded: true,
+            settings: const <String, dynamic>{
+              'character_book_export': true,
+              'character_book_export_priority': 10,
+            },
+            annotations: const <String, dynamic>{
+              'worldbook_source': 'imported_character_book',
+            },
+            createdAt: now,
+            updatedAt: now,
+          ),
+        )
+        .toList(growable: false);
+    return ParsedCanonicalCharacterPackage(
+      presetId: characterId,
+      character: character,
+      authorship: authorship,
+      worldbooks: worldbooks,
+      assets: const <AssetDescriptor>[],
+      packagedAssetPayloads: const <PackagedAssetPayload>[],
+      live2dAliasMappings: const <Live2dAliasMapping>[],
+      live2dBindings: const <Live2dBinding>[],
+      layeredSpriteMappings: const <LayeredSpriteMapping>[],
+      suggestedPresetName: character.name.isEmpty
+          ? 'Default'
+          : '${character.name} Default',
+      suggestedPresetSlug: 'default',
+      suggestedPresetDescription: '',
+      relations: relations,
+      sourceFormat: lowerPath.endsWith('.charx')
+          ? 'charx'
+          : lowerPath.endsWith('.png')
+          ? 'png'
+          : 'json',
+      mediaType: lowerPath.endsWith('.charx')
+          ? 'application/zip'
+          : lowerPath.endsWith('.png')
+          ? 'image/png'
+          : 'application/json',
+      size: bytes.length,
+      originalFilename: file.uri.pathSegments.last,
+      subjectSha256: sha256.convert(bytes).toString(),
+      normalizedCharacterJson: characterJson,
+      normalizedAuthorshipJson: authorshipJson,
+      normalizedWorldbooksJson: worldbooks
+          .map((item) => item.toJson())
+          .toList(),
+      normalizedAssetsJson: const <Map<String, dynamic>>[],
+      normalizedMappingsJson: const <String, dynamic>{},
+      avatarBytes: avatarBytes,
+      avatarExtension: avatarExtension,
+    );
+  }
+
+  ParsedCanonicalCharacterPackage _parseStarryArchive(
+    Uint8List bytes, {
+    required String originalFilename,
+  }) {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final files = <String, ArchiveFile>{
+      for (final file in archive)
+        if (file.isFile) file.name.replaceAll('\\', '/'): file,
+    };
+    final manifest = _readRequiredJson(files, kStarryManifestPath);
+    final packageVersion = _readPackageVersion(manifest['package_version']);
+    // In this branch, .starry v1 is defined as a self-contained package.
+    if (manifest['package_type'] != kStarryCharacterPackageType ||
+        packageVersion != kStarryCharacterPackageVersion) {
+      throw const FormatException('Invalid .starry package manifest');
+    }
+    final manifestCharacter =
+        mapOrNull(manifest['character']) ?? const <String, dynamic>{};
+    final manifestAssets = mapOrNull(manifest['assets']);
+    if (manifestAssets == null ||
+        !manifestAssets.containsKey('asset_ids') ||
+        !manifestAssets.containsKey('asset_blob_paths')) {
+      throw const FormatException(
+        'Invalid .starry package manifest assets section',
+      );
+    }
+    if ((manifestCharacter['character_id'] ?? '').toString().trim().isEmpty ||
+        (manifestCharacter['preset_id'] ?? '').toString().trim().isEmpty) {
+      throw const FormatException(
+        'Invalid .starry package manifest character reference',
+      );
+    }
+    final manifestMappings =
+        mapOrNull(manifest['mappings']) ?? const <String, dynamic>{};
+    final characterJson = _readRequiredJson(files, kStarryCharacterJsonPath);
+    final authorshipJson = _readOptionalJson(files, kStarryAuthorshipJsonPath);
+    final presetJson = _readRequiredJson(files, kStarryPresetJsonPath);
+    final relationList = _readRequiredListJson(files, kStarryRelationsJsonPath)
+        .whereType<Map<dynamic, dynamic>>()
+        .map((item) => item.cast<String, dynamic>())
+        .toList(growable: false);
+    final presetId = (presetJson['id'] ?? manifestCharacter['preset_id'] ?? '')
+        .toString()
+        .trim();
+    if (presetId.isEmpty) {
+      throw const FormatException('Invalid .starry package preset id');
+    }
+    final live2dAliasMappings = files.keys
+        .where(
+          (path) =>
+              path.startsWith(kStarryLive2dAliasMappingsPrefix) &&
+              path.endsWith('.json'),
+        )
+        .map(
+          (path) => _live2dAliasMappingFromJson(
+            _readRequiredJson(files, path),
+            now: _clock.now(),
+          ),
+        )
+        .toList(growable: false);
+    final live2dBindings = files.keys
+        .where(
+          (path) =>
+              path.startsWith(kStarryLive2dBindingsPrefix) &&
+              path.endsWith('.json'),
+        )
+        .map(
+          (path) => _live2dBindingFromJson(
+            _readRequiredJson(files, path),
+            now: _clock.now(),
+          ),
+        )
+        .toList(growable: false);
+    final layeredSpriteMappings = files.keys
+        .where(
+          (path) =>
+              path.startsWith(kStarryLayeredSpriteMappingsPrefix) &&
+              path.endsWith('.json'),
+        )
+        .map(
+          (path) => _layeredSpriteMappingFromJson(
+            _readRequiredJson(files, path),
+            now: _clock.now(),
+          ),
+        )
+        .toList(growable: false);
+
+    final now = _clock.now();
+    final character = Character(
+      id:
+          (characterJson['id'] ??
+                  manifestCharacter['character_id'] ??
+                  _uuid.v4())
+              .toString(),
+      ownerUserId: (characterJson['owner_user_id'] ?? 'local').toString(),
+      name: (characterJson['name'] ?? '').toString(),
+      nickname: (characterJson['nickname'] ?? '').toString(),
+      description: (characterJson['description'] ?? '').toString(),
+      personality: (characterJson['personality'] ?? '').toString(),
+      scenario: (characterJson['scenario'] ?? '').toString(),
+      firstMessage: (characterJson['first_message'] ?? '').toString(),
+      alternateGreetings:
+          (characterJson['alternate_greetings'] as List<dynamic>? ?? const [])
+              .map((item) => item.toString())
+              .toList(growable: false),
+      exampleMessages: (characterJson['example_messages'] ?? '').toString(),
+      systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
+      postHistoryInstructions:
+          (characterJson['post_history_instructions'] ?? '').toString(),
+      tags: (characterJson['tags'] as List<dynamic>? ?? const [])
+          .map((item) => item.toString())
+          .toList(growable: false),
+      isSystem: characterJson['is_system'] as bool? ?? false,
+      visibilityScope: (characterJson['visibility_scope'] ?? 'private')
+          .toString(),
+      createdAt:
+          DateTime.tryParse((characterJson['created_at'] ?? '').toString()) ??
+          now,
+      updatedAt:
+          DateTime.tryParse((characterJson['updated_at'] ?? '').toString()) ??
+          now,
+    );
+    final authorship =
+        authorshipJson == null || _isEmptyAuthorship(authorshipJson)
+        ? null
+        : CharacterAuthorship(
+            id: (authorshipJson['id'] ?? _uuid.v4()).toString(),
+            characterId: character.id,
+            creatorUserId: (authorshipJson['creator_user_id'] ?? '').toString(),
+            creatorNotes: (authorshipJson['creator_notes'] ?? '').toString(),
+            creatorNotesMultilingual:
+                (authorshipJson['creator_notes_multilingual'] as Map?)
+                    ?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+            sourceCharacterVersion:
+                (authorshipJson['source_character_version'] ?? '').toString(),
+            createdAt:
+                DateTime.tryParse(
+                  (authorshipJson['created_at'] ?? '').toString(),
+                ) ??
+                now,
+            updatedAt:
+                DateTime.tryParse(
+                  (authorshipJson['updated_at'] ?? '').toString(),
+                ) ??
+                now,
+          );
+    final worldbooks = files.keys
+        .where(
+          (path) =>
+              path.startsWith(kStarryWorldbooksPrefix) &&
+              path.endsWith('.json'),
+        )
+        .map(
+          (path) => _worldbookFromJson(
+            _readRequiredJson(files, path),
+            id: path.split('/').last.replaceAll('.json', ''),
+            ownerUserId: 'local',
+            now: now,
+          ),
+        )
+        .toList(growable: false);
+    final assets = files.keys
+        .where(
+          (path) =>
+              path.startsWith(kStarryAssetsPrefix) && path.endsWith('.json'),
+        )
+        .map((path) => _assetFromJson(_readRequiredJson(files, path), now))
+        .toList(growable: false);
+    final packagedAssetPayloads = _readPackagedAssetPayloads(
+      files,
+      assets: assets,
+    );
+    final relations = relationList
+        .map(
+          (json) => CharacterPresetRelation(
+            id: (json['id'] ?? _uuid.v4()).toString(),
+            presetId: '',
+            targetType: (json['target_type'] ?? '').toString(),
+            targetId: (json['target_id'] ?? '').toString(),
+            role: (json['role'] ?? '').toString(),
+            profile: (json['profile'] ?? 'default').toString(),
+            enabled: json['enabled'] as bool? ?? true,
+            sortOrder: json['sort_order'] as int? ?? 0,
+            isPrimary: json['is_primary'] as bool? ?? false,
+            exportIncluded: json['export_included'] as bool? ?? true,
+            settings:
+                (json['settings'] as Map?)?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+            annotations:
+                (json['annotations'] as Map?)?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+            createdAt:
+                DateTime.tryParse((json['created_at'] ?? '').toString()) ?? now,
+            updatedAt:
+                DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? now,
+          ),
+        )
+        .toList(growable: false);
+    validateManifestCharacterIds(
+      manifestCharacterId: manifestCharacter['character_id']?.toString() ?? '',
+      manifestPresetId: manifestCharacter['preset_id']?.toString() ?? '',
+      characterId: character.id,
+      presetId: presetId,
+    );
+    validateManifestAssets(
+      manifestAssetIds: _readStringList(manifestAssets['asset_ids']),
+      manifestAssetBlobPaths: _readStringMap(
+        manifestAssets['asset_blob_paths'],
+      ),
+      assets: assets,
+      packagedAssetPayloads: packagedAssetPayloads,
+    );
+    validateManifestMappingIds(
+      label: 'live2d_alias_mapping_ids',
+      manifestIds: _readStringList(
+        manifestMappings['live2d_alias_mapping_ids'],
+      ),
+      actualIds: live2dAliasMappings.map((item) => item.id),
+    );
+    validateManifestMappingIds(
+      label: 'live2d_binding_ids',
+      manifestIds: _readStringList(manifestMappings['live2d_binding_ids']),
+      actualIds: live2dBindings.map((item) => item.id),
+    );
+    validateManifestMappingIds(
+      label: 'layered_sprite_mapping_ids',
+      manifestIds: _readStringList(
+        manifestMappings['layered_sprite_mapping_ids'],
+      ),
+      actualIds: layeredSpriteMappings.map((item) => item.id),
+    );
+    validateStarryPackageGraph(
+      relations: relations,
+      worldbooks: worldbooks,
+      assets: assets,
+      live2dAliasMappings: live2dAliasMappings,
+      live2dBindings: live2dBindings,
+      layeredSpriteMappings: layeredSpriteMappings,
+    );
+
+    return ParsedCanonicalCharacterPackage(
+      presetId: presetId,
+      character: character,
+      authorship: authorship,
+      worldbooks: worldbooks,
+      assets: assets,
+      packagedAssetPayloads: packagedAssetPayloads,
+      live2dAliasMappings: live2dAliasMappings,
+      live2dBindings: live2dBindings,
+      layeredSpriteMappings: layeredSpriteMappings,
+      suggestedPresetName: (presetJson['name'] ?? 'Default').toString(),
+      suggestedPresetSlug: (presetJson['slug'] ?? 'default').toString(),
+      suggestedPresetDescription: (presetJson['description'] ?? '').toString(),
+      relations: relations,
+      sourceFormat: 'starry',
+      mediaType: 'application/zip',
+      size: bytes.length,
+      originalFilename: originalFilename,
+      subjectSha256: sha256.convert(bytes).toString(),
+      normalizedCharacterJson: characterJson,
+      normalizedAuthorshipJson: authorshipJson ?? const <String, dynamic>{},
+      normalizedWorldbooksJson: worldbooks
+          .map((item) => item.toJson())
+          .toList(),
+      normalizedAssetsJson: assets.map((item) => item.toJson()).toList(),
+      normalizedMappingsJson: <String, dynamic>{
+        'manifest': manifest,
+        'relations': relationList,
+        'live2d_alias_mappings': live2dAliasMappings
+            .map((item) => item.toJson())
+            .toList(),
+        'live2d_bindings': live2dBindings.map((item) => item.toJson()).toList(),
+        'layered_sprite_mappings': layeredSpriteMappings
+            .map((item) => item.toJson())
+            .toList(),
+      },
+    );
+  }
+
+  Map<String, dynamic> _normalizeLegacyCharacterJson(
+    Map<String, dynamic> json,
+  ) {
+    final source = mapOrNull(json['data']) ?? json;
+    return <String, dynamic>{
+      'name': (source['name'] ?? source['char_name'] ?? '').toString(),
+      'nickname': (source['nickname'] ?? '').toString(),
+      'description': (source['description'] ?? source['char_persona'] ?? '')
+          .toString(),
+      'personality': (source['personality'] ?? '').toString(),
+      'scenario': (source['scenario'] ?? source['world_scenario'] ?? '')
+          .toString(),
+      'first_message': (source['first_mes'] ?? source['char_greeting'] ?? '')
+          .toString(),
+      'alternate_greetings':
+          (source['alternate_greetings'] as List<dynamic>? ?? const []),
+      'example_messages':
+          (source['mes_example'] ?? source['example_dialogue'] ?? '')
+              .toString(),
+      'system_prompt': (source['system_prompt'] ?? '').toString(),
+      'post_history_instructions': (source['post_history_instructions'] ?? '')
+          .toString(),
+      'tags': (source['tags'] as List<dynamic>? ?? const []),
+      if (mapOrNull(source['character_book']) != null)
+        'character_book': mapOrNull(source['character_book']),
+    };
+  }
+
+  Map<String, dynamic> _normalizeLegacyAuthorshipJson(
+    Map<String, dynamic> json,
+  ) {
+    final source = mapOrNull(json['data']) ?? json;
+    return <String, dynamic>{
+      'creator_user_id': (source['creator_user_id'] ?? '').toString(),
+      'creator_notes': (source['creator_notes'] ?? '').toString(),
+      'creator_notes_multilingual':
+          (source['creator_notes_multilingual'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      'source_character_version': (source['character_version'] ?? '')
+          .toString(),
+    };
+  }
+
+  Worldbook _worldbookFromJson(
+    Map<String, dynamic> json, {
+    required String id,
+    required String ownerUserId,
+    required DateTime now,
+  }) {
+    final rawEntries = (json['entries'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<Map<dynamic, dynamic>>()
+        .toList(growable: false);
+    final entries = rawEntries
+        .asMap()
+        .entries
+        .map((entry) {
+          final data = entry.value.cast<String, dynamic>();
+          return WorldbookEntry(
+            id: '$id:${data['uid'] ?? entry.key}',
+            worldbookId: id,
+            entryUid: '${data['uid'] ?? entry.key}',
+            comment: (data['comment'] ?? '').toString(),
+            content: (data['content'] ?? '').toString(),
+            keys: (data['keys'] as List<dynamic>? ?? const [])
+                .map((item) => item.toString())
+                .toList(growable: false),
+            secondaryKeys:
+                (data['secondary_keys'] as List<dynamic>? ?? const [])
+                    .map((item) => item.toString())
+                    .toList(growable: false),
+            enabled: data['enabled'] as bool? ?? true,
+            position: (data['position'] ?? 'before_char').toString(),
+            role: data['role'] as int? ?? 0,
+            entryOrder: data['order'] as int? ?? 0,
+            depth: data['depth'] as int? ?? 0,
+            probability: data['probability'] as int? ?? 100,
+            useProbability: data['use_probability'] as bool? ?? true,
+            sticky: data['sticky'] as int? ?? 0,
+            cooldown: data['cooldown'] as int? ?? 0,
+            delay: data['delay'] as int? ?? 0,
+            selectiveLogic: data['selective_logic'] as int? ?? 0,
+            caseSensitive: data['case_sensitive'] as bool? ?? false,
+            matchWholeWords: data['match_whole_words'] as bool? ?? false,
+            constant: data['constant'] as bool? ?? false,
+            selective: data['selective'] as bool? ?? false,
+            groupName: (data['group'] ?? '').toString(),
+            groupWeight: data['group_weight'] as int? ?? 0,
+            groupOverride: data['group_override'] as int? ?? 0,
+            useGroup: data['use_group'] as bool? ?? false,
+            useGroupScoring: data['use_group_scoring'] as bool? ?? false,
+            preventRecursion: data['prevent_recursion'] as bool? ?? false,
+            excludeRecursion: data['exclude_recursion'] as bool? ?? false,
+            delayUntilRecursion:
+                data['delay_until_recursion'] as bool? ?? false,
+            automationId: (data['automation_id'] ?? '').toString(),
+            addMemo: data['add_memo'] as bool? ?? false,
+            characterFilter:
+                (data['character_filter'] as Map?)?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+            entryScanDepth: data['scan_depth'] as int?,
+            insertionOrder: data['insertion_order'] as int? ?? entry.key,
+            vectorizedValue: data['vectorized']?.toString(),
+            displayIndex: data['display_index'] as int? ?? 0,
+            isFavorite: data['is_favorite'] as bool? ?? false,
+            extensions:
+                (data['extensions'] as Map?)?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+            createdAt: now,
+            updatedAt: now,
+          );
+        })
+        .toList(growable: false);
+    return Worldbook(
+      id: id,
+      ownerUserId: ownerUserId,
+      name: (json['name'] ?? '').toString(),
+      description: (json['description'] ?? '').toString(),
+      scanDepth: json['scan_depth'] as int? ?? 4,
+      tokenBudget: json['token_budget'] as int?,
+      recursiveScanning: json['recursive_scanning'] as bool? ?? false,
+      maxRecursionDepth: json['max_recursion_depth'] as int? ?? 3,
+      allowEntryCascade: json['allow_entry_cascade'] as bool? ?? true,
+      tags: (json['tags'] as List<dynamic>? ?? const [])
+          .map((item) => item.toString())
+          .toList(growable: false),
+      creatorNotes: (json['creator_notes'] ?? '').toString(),
+      extensions:
+          (json['extensions'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      isSystem: false,
+      visibilityScope: 'private',
+      createdAt: now,
+      updatedAt: now,
+      entries: entries,
+    );
+  }
+
+  AssetDescriptor _assetFromJson(Map<String, dynamic> json, DateTime now) {
+    return AssetDescriptor(
+      id: (json['id'] ?? _uuid.v4()).toString(),
+      ownerUserId: (json['owner_user_id'] ?? 'local').toString(),
+      sha256: (json['sha256'] ?? '').toString(),
+      mediaType: (json['media_type'] ?? '').toString(),
+      storageProvider: (json['storage_provider'] ?? '').toString(),
+      bucketName: (json['bucket_name'] ?? '').toString(),
+      objectKey: (json['object_key'] ?? '').toString(),
+      originalFilename: json['original_filename']?.toString(),
+      kind: (json['kind'] ?? '').toString(),
+      size: json['size'] as int? ?? 0,
+      pixelWidth: json['pixel_width'] as int?,
+      pixelHeight: json['pixel_height'] as int?,
+      durationMs: json['duration_ms'] as int?,
+      archiveFormat: json['archive_format']?.toString(),
+      annotations:
+          (json['annotations'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      isSystem: json['is_system'] as bool? ?? false,
+      visibilityScope: (json['visibility_scope'] ?? 'private').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ?? now,
+      updatedAt:
+          DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? now,
+    );
+  }
+
+  List<PackagedAssetPayload> _readPackagedAssetPayloads(
+    Map<String, ArchiveFile> files, {
+    required List<AssetDescriptor> assets,
+  }) {
+    final payloadFilesByAssetId = <String, List<ArchiveFile>>{};
+    for (final entry in files.entries) {
+      final normalizedPath = entry.key.replaceAll('\\', '/');
+      if (!normalizedPath.startsWith(kStarryAssetBlobsPrefix)) continue;
+      final parts = p.posix.split(normalizedPath);
+      if (parts.length < 3) continue;
+      final assetId = parts[1].trim();
+      if (assetId.isEmpty) continue;
+      payloadFilesByAssetId
+          .putIfAbsent(assetId, () => <ArchiveFile>[])
+          .add(entry.value);
+    }
+    final assetIds = assets.map((item) => item.id).toSet();
+    final blobIds = payloadFilesByAssetId.keys.toSet();
+    if (assetIds.length != blobIds.length ||
+        assetIds.difference(blobIds).isNotEmpty ||
+        blobIds.difference(assetIds).isNotEmpty) {
+      throw const FormatException(
+        'Packaged asset blobs do not match packaged asset descriptors',
+      );
+    }
+
+    return assets
+        .map((asset) {
+          final payloadFiles =
+              payloadFilesByAssetId[asset.id] ?? const <ArchiveFile>[];
+          if (payloadFiles.isEmpty) {
+            throw FormatException(
+              'Missing self-contained asset payload for asset: ${asset.id}',
+            );
+          }
+          if (payloadFiles.length > 1) {
+            throw FormatException(
+              'Multiple asset payloads found for asset: ${asset.id}',
+            );
+          }
+          final payloadFile = payloadFiles.single;
+          final payloadPath = payloadFile.name.replaceAll('\\', '/');
+          return PackagedAssetPayload(
+            assetId: asset.id,
+            archivePath: payloadPath,
+            fileName: p.posix.basename(payloadPath),
+            bytes: Uint8List.fromList(payloadFile.content as List<int>),
+          );
+        })
+        .toList(growable: false);
+  }
+
+  Live2dAliasMapping _live2dAliasMappingFromJson(
+    Map<String, dynamic> json, {
+    required DateTime now,
+  }) {
+    return Live2dAliasMapping(
+      id: (json['id'] ?? _uuid.v4()).toString(),
+      ownerUserId: (json['owner_user_id'] ?? 'local').toString(),
+      version: json['version'] as int? ?? 1,
+      motions:
+          (json['motions'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      expressions:
+          (json['expressions'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      isSystem: json['is_system'] as bool? ?? false,
+      visibilityScope: (json['visibility_scope'] ?? 'private').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ?? now,
+      updatedAt:
+          DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? now,
+    );
+  }
+
+  Live2dBinding _live2dBindingFromJson(
+    Map<String, dynamic> json, {
+    required DateTime now,
+  }) {
+    return Live2dBinding(
+      id: (json['id'] ?? _uuid.v4()).toString(),
+      ownerUserId: (json['owner_user_id'] ?? 'local').toString(),
+      aliasMappingId: (json['alias_mapping_id'] ?? '').toString(),
+      bundleAssetId: (json['bundle_asset_id'] ?? '').toString(),
+      version: json['version'] as int? ?? 1,
+      modelJsonPath: (json['model_json_path'] ?? '').toString(),
+      visible: json['visible'] as bool? ?? true,
+      layoutX: _doubleValue(json['layout_x']),
+      layoutY: _doubleValue(json['layout_y']),
+      layoutCenterX: _doubleValue(json['layout_center_x']),
+      layoutCenterY: _doubleValue(json['layout_center_y']),
+      layoutWidth: _nullableDoubleValue(json['layout_width']),
+      layoutHeight: _nullableDoubleValue(json['layout_height']),
+      layoutScale: _doubleValue(json['layout_scale'], fallback: 1),
+      startupMotionAlias: json['startup_motion_alias']?.toString(),
+      startupExpressionAlias: json['startup_expression_alias']?.toString(),
+      idleMotionAlias: json['idle_motion_alias']?.toString(),
+      isSystem: json['is_system'] as bool? ?? false,
+      visibilityScope: (json['visibility_scope'] ?? 'private').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ?? now,
+      updatedAt:
+          DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? now,
+    );
+  }
+
+  LayeredSpriteMapping _layeredSpriteMappingFromJson(
+    Map<String, dynamic> json, {
+    required DateTime now,
+  }) {
+    return LayeredSpriteMapping(
+      id: (json['id'] ?? _uuid.v4()).toString(),
+      ownerUserId: (json['owner_user_id'] ?? 'local').toString(),
+      bundleAssetId: (json['bundle_asset_id'] ?? '').toString(),
+      version: json['version'] as int? ?? 1,
+      mode: (json['mode'] ?? '').toString(),
+      base:
+          (json['base'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      slots:
+          (json['slots'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      presets:
+          (json['presets'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      defaults:
+          (json['defaults'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      layerOrder: json['layer_order'] as List<dynamic>? ?? const <dynamic>[],
+      isSystem: json['is_system'] as bool? ?? false,
+      visibilityScope: (json['visibility_scope'] ?? 'private').toString(),
+      createdAt:
+          DateTime.tryParse((json['created_at'] ?? '').toString()) ?? now,
+      updatedAt:
+          DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? now,
+    );
+  }
+
+  Map<String, dynamic> _readRequiredJson(
+    Map<String, ArchiveFile> files,
+    String path,
+  ) {
+    final file = files[path];
+    if (file == null) {
+      throw FormatException('Missing required package member: $path');
+    }
+    final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+    if (decoded is Map<String, dynamic>) return decoded;
+    throw FormatException('Invalid JSON payload at $path');
+  }
+
+  List<dynamic> _readRequiredListJson(
+    Map<String, ArchiveFile> files,
+    String path,
+  ) {
+    final file = files[path];
+    if (file == null) {
+      throw FormatException('Missing required package member: $path');
+    }
+    final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+    if (decoded is List<dynamic>) return decoded;
+    if (decoded is List) return decoded.cast<dynamic>();
+    throw FormatException('Invalid JSON array payload at $path');
+  }
+
+  Map<String, dynamic>? _readOptionalJson(
+    Map<String, ArchiveFile> files,
+    String path,
+  ) {
+    final file = files[path];
+    if (file == null) return null;
+    final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return decoded.cast<String, dynamic>();
+    return null;
+  }
+
+  List<String> _readStringList(Object? value) {
+    if (value is List<dynamic>) {
+      return value
+          .map((item) => item.toString())
+          .where((item) => item.trim().isNotEmpty)
+          .toList(growable: false);
+    }
+    if (value is List) {
+      return value
+          .cast<dynamic>()
+          .map((item) => item.toString())
+          .where((item) => item.trim().isNotEmpty)
+          .toList(growable: false);
+    }
+    return const <String>[];
+  }
+
+  Map<String, String> _readStringMap(Object? value) {
+    if (value is! Map) return const <String, String>{};
+    final result = <String, String>{};
+    for (final entry in value.entries) {
+      final key = entry.key.toString().trim();
+      final mappedValue = entry.value?.toString().trim() ?? '';
+      if (key.isEmpty || mappedValue.isEmpty) continue;
+      result[key] = mappedValue;
+    }
+    return result;
+  }
+
+  int _readPackageVersion(Object? value) {
+    if (value is num) return value.toInt();
+    return int.tryParse((value ?? '').toString()) ?? -1;
+  }
+
+  double _doubleValue(Object? value, {double fallback = 0}) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? fallback;
+  }
+
+  double? _nullableDoubleValue(Object? value) {
+    if (value == null) return null;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString());
+  }
+
+  bool _isEmptyAuthorship(Map<String, dynamic> json) {
+    return (json['creator_user_id'] ?? '').toString().trim().isEmpty &&
+        (json['creator_notes'] ?? '').toString().trim().isEmpty &&
+        ((json['creator_notes_multilingual'] as Map?)?.isEmpty ?? true) &&
+        (json['source_character_version'] ?? '').toString().trim().isEmpty;
+  }
+}
