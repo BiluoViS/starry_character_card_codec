@@ -169,10 +169,6 @@ class CanonicalCharacterPackageParseService {
       depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
       talkativeness: _readTalkativenessValue(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
-      creatorNotesMultilingual:
-          (characterJson['creator_notes_multilingual'] as Map?)
-              ?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
       characterVersion: _readCharacterVersionValue(characterJson),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
           .map((item) => item.toString())
@@ -369,10 +365,6 @@ class CanonicalCharacterPackageParseService {
       depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
       talkativeness: _readTalkativenessValue(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
-      creatorNotesMultilingual:
-          (characterJson['creator_notes_multilingual'] as Map?)
-              ?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
       characterVersion: _readCharacterVersionValue(characterJson),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
           .map((item) => item.toString())
@@ -568,10 +560,6 @@ class CanonicalCharacterPackageParseService {
       'depth_prompt': extensions['depth_prompt'] ?? source['depth_prompt'],
       'talkativeness': extensions['talkativeness'] ?? source['talkativeness'],
       'creator_notes': (source['creator_notes'] ?? '').toString(),
-      'creator_notes_multilingual':
-          (source['creator_notes_multilingual'] as Map?)
-              ?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
       'character_version': (source['character_version'] ?? '').toString(),
       'tags': (source['tags'] as List<dynamic>? ?? const []),
       if (mapOrNull(source['character_book']) != null)

@@ -134,9 +134,6 @@ class CardParseService {
       depthPrompt: _readDepthPrompt(canonicalData['depth_prompt']),
       talkativeness: _readTalkativeness(canonicalData['talkativeness']),
       creatorNotes: _readString(canonicalJson, ['data', 'creator_notes']),
-      creatorNotesMultilingual: mapOrNull(
-        canonicalData['creator_notes_multilingual'],
-      ),
       tags: _readList(canonicalJson, ['data', 'tags']),
       creatorUserId: _readString(canonicalJson, ['data', 'creator']),
       characterVersion:
@@ -227,12 +224,6 @@ class CardParseService {
     data['post_history_instructions'] =
         _pickString(source, ['post_history_instructions']) ?? '';
     data['creator_notes'] = _pickString(source, ['creator_notes']) ?? '';
-    final creatorNotesMultilingual = mapOrNull(
-      source['creator_notes_multilingual'],
-    );
-    if (creatorNotesMultilingual != null) {
-      data['creator_notes_multilingual'] = creatorNotesMultilingual;
-    }
     data['tags'] = _pickList(source['tags']) ?? const <String>[];
     data['creator'] = _pickString(source, ['creator']) ?? '';
     data['character_version'] =
