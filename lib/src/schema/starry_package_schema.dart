@@ -21,6 +21,14 @@ const String kStarryCharacterJsonPath = 'character/character.json';
 const String kStarryAuthorshipJsonPath = 'character/authorship.json';
 const String kStarryPresetJsonPath = 'preset/preset.json';
 const String kStarryRelationsJsonPath = 'preset/relations.json';
+
+/// Character-scoped worldbook attachments.
+///
+/// Under `character/` rather than `preset/`: a binding attaches a book to the
+/// character, so it applies to every preset of it. Filing it beside the preset's
+/// relations would misstate its scope.
+const String kStarryWorldbookBindingsJsonPath =
+    'character/worldbook_bindings.json';
 const String kStarryWorldbooksPrefix = 'worldbooks/';
 const String kStarryAssetsPrefix = 'assets/';
 const String kStarryAssetBlobsPrefix = 'asset_blobs/';
@@ -133,18 +141,22 @@ void validateManifestAssets({
 }
 
 /// Validates referential integrity across a decoded `.starry` package graph:
-/// preset relations must point at existing targets, and Live2D / layered-sprite
-/// mappings must point at existing alias mappings and assets.
+/// preset relations and worldbook bindings must point at existing targets, and
+/// Live2D / layered-sprite mappings must point at existing alias mappings and
+/// assets.
 void validateStarryPackageGraph({
   required List<CharacterPresetRelation> relations,
+  required List<CharacterWorldbookBinding> worldbookBindings,
   required List<Worldbook> worldbooks,
   required List<AssetDescriptor> assets,
   required List<Live2dAliasMapping> live2dAliasMappings,
   required List<Live2dBinding> live2dBindings,
   required List<LayeredSpriteMapping> layeredSpriteMappings,
 }) {
+  // Three values, all preset-scoped presentation configuration. `worldbook` is
+  // absent because a worldbook is attached to the character, not configured per
+  // preset; it arrives through [worldbookBindings].
   const validTargetTypes = <String>{
-    'worldbook',
     'asset',
     'live2d_binding',
     'layered_sprite_mapping',
@@ -166,7 +178,6 @@ void validateStarryPackageGraph({
       );
     }
     final exists = switch (relation.targetType) {
-      'worldbook' => worldbookIds.contains(relation.targetId),
       'asset' => assetIds.contains(relation.targetId),
       'live2d_binding' => live2dBindingIds.contains(relation.targetId),
       'layered_sprite_mapping' => layeredSpriteMappingIds.contains(
@@ -177,6 +188,17 @@ void validateStarryPackageGraph({
     if (!exists) {
       throw FormatException(
         'Preset relation points to missing ${relation.targetType}: ${relation.targetId}',
+      );
+    }
+  }
+
+  // A binding naming a book the archive does not contain would make the package
+  // claim content it lacks, which is the failure the relation check above has
+  // always guarded against for assets.
+  for (final binding in worldbookBindings) {
+    if (!worldbookIds.contains(binding.worldbookId)) {
+      throw FormatException(
+        'Worldbook binding points to missing worldbook: ${binding.worldbookId}',
       );
     }
   }

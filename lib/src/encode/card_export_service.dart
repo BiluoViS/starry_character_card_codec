@@ -82,6 +82,7 @@ class StarryPackageExportInput {
     required this.authorship,
     required this.preset,
     required this.relations,
+    required this.worldbookBindings,
     required this.worldbooks,
     required this.assets,
     required this.live2dAliasMappings,
@@ -92,7 +93,20 @@ class StarryPackageExportInput {
   final Character character;
   final CharacterAuthorship? authorship;
   final CharacterPreset preset;
+
+  /// Preset-scoped presentation configuration: assets, Live2D, sprite sheets.
+  ///
+  /// Worldbooks are not in here — they arrive via [worldbookBindings], which is
+  /// scoped to the character rather than to one of its presets.
   final List<CharacterPresetRelation> relations;
+
+  /// Character-scoped worldbook attachments, each carrying how it is attached.
+  ///
+  /// Required rather than optional: a package that lists worldbooks but not the
+  /// reason they are there cannot be re-imported faithfully, and defaulting the
+  /// list to empty would silently drop every attachment.
+  final List<CharacterWorldbookBinding> worldbookBindings;
+
   final List<Worldbook> worldbooks;
   final List<AssetDescriptor> assets;
   final List<Live2dAliasMapping> live2dAliasMappings;
@@ -233,6 +247,13 @@ class CardExportService {
       archive,
       kStarryRelationsJsonPath,
       input.relations.map((item) => item.toJson()).toList(growable: false),
+    );
+    _addJsonFile(
+      archive,
+      kStarryWorldbookBindingsJsonPath,
+      input.worldbookBindings
+          .map((item) => item.toJson())
+          .toList(growable: false),
     );
     for (final worldbook in input.worldbooks) {
       _addJsonFile(

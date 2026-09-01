@@ -175,4 +175,193 @@ void main() {
       );
     });
   });
+
+  // How a worldbook is attached has to survive the archive, because it is what
+  // export decides `character_book` from. Round trips rather than reading the
+  // archive member directly: writing the file is not the same as the decoder
+  // being able to reconstruct it, and only the second one is the contract.
+  group('.starry worldbook bindings round trip', () {
+    const service = CardExportService();
+
+    Future<ParsedCanonicalCharacterPackage> roundTrip(
+      List<CharacterWorldbookBinding> bindings,
+      List<Worldbook> worldbooks,
+    ) async {
+      final bytes = await service.exportStarryPackage(
+        StarryPackageExportInput(
+          character: _packageCharacter(),
+          authorship: null,
+          preset: _packagePreset(),
+          relations: const <CharacterPresetRelation>[],
+          worldbookBindings: bindings,
+          worldbooks: worldbooks,
+          assets: const <AssetDescriptor>[],
+          live2dAliasMappings: const <Live2dAliasMapping>[],
+          live2dBindings: const <Live2dBinding>[],
+          layeredSpriteMappings: const <LayeredSpriteMapping>[],
+        ),
+      );
+      final tempDir = await Directory.systemTemp.createTemp('starry_wb_');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final path = '${tempDir.path}/card.starry';
+      await File(path).writeAsBytes(bytes);
+      return CanonicalCharacterPackageParseService(
+        uuid: _seededUuid(811),
+        clock: _frozenClock,
+      ).parse(path);
+    }
+
+    test('an embedded binding survives export and import', () async {
+      final book = _packageWorldbook('wb-embedded');
+      final parsed = await roundTrip(<CharacterWorldbookBinding>[
+        _binding(
+          id: 'bind-1',
+          worldbookId: book.id,
+          referenceType: WorldbookBindingReferenceType.embedded,
+        ),
+      ], <Worldbook>[book]);
+
+      expect(parsed.worldbookBindings, hasLength(1));
+      expect(
+        parsed.worldbookBindings.single.referenceType,
+        WorldbookBindingReferenceType.embedded,
+      );
+      expect(parsed.worldbookBindings.single.worldbookId, book.id);
+    });
+
+    // The distinction is the whole point: if both kinds decoded the same way,
+    // re-exporting a character would either lose its own book or pack in every
+    // book the owner merely linked.
+    test('embedded and reference bindings stay distinguishable', () async {
+      final own = _packageWorldbook('wb-own');
+      final linked = _packageWorldbook('wb-linked');
+      final parsed = await roundTrip(<CharacterWorldbookBinding>[
+        _binding(
+          id: 'bind-own',
+          worldbookId: own.id,
+          referenceType: WorldbookBindingReferenceType.embedded,
+        ),
+        _binding(
+          id: 'bind-linked',
+          worldbookId: linked.id,
+          referenceType: WorldbookBindingReferenceType.reference,
+        ),
+      ], <Worldbook>[own, linked]);
+
+      final byId = <String, CharacterWorldbookBinding>{
+        for (final binding in parsed.worldbookBindings)
+          binding.worldbookId: binding,
+      };
+      expect(byId, hasLength(2));
+      expect(
+        byId[own.id]!.referenceType,
+        WorldbookBindingReferenceType.embedded,
+      );
+      expect(
+        byId[linked.id]!.referenceType,
+        WorldbookBindingReferenceType.reference,
+      );
+    });
+
+    test('a binding naming a book the archive lacks is rejected', () async {
+      await expectLater(
+        roundTrip(<CharacterWorldbookBinding>[
+          _binding(
+            id: 'bind-dangling',
+            worldbookId: 'wb-not-packaged',
+            referenceType: WorldbookBindingReferenceType.embedded,
+          ),
+        ], const <Worldbook>[]),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('missing worldbook'),
+          ),
+        ),
+      );
+    });
+  });
+}
+
+Character _packageCharacter() {
+  final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
+  return Character(
+    id: 'char-pkg',
+    ownerUserId: 'owner-pkg',
+    name: 'Package Golden',
+    nickname: '',
+    description: '',
+    personality: '',
+    scenario: '',
+    firstMessage: '',
+    alternateGreetings: const <String>[],
+    exampleMessages: '',
+    systemPrompt: '',
+    postHistoryInstructions: '',
+    creatorNotes: '',
+    characterVersion: '1.0',
+    tags: const <String>[],
+    isSystem: false,
+    visibilityScope: 'private',
+    createdAt: ts,
+    updatedAt: ts,
+  );
+}
+
+CharacterPreset _packagePreset() {
+  final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
+  return CharacterPreset(
+    id: 'preset-pkg',
+    ownerUserId: 'owner-pkg',
+    characterId: 'char-pkg',
+    name: 'Default',
+    slug: 'default',
+    description: '',
+    isDefault: true,
+    isArchived: false,
+    createdAt: ts,
+    updatedAt: ts,
+  );
+}
+
+Worldbook _packageWorldbook(String id) {
+  final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
+  return Worldbook(
+    id: id,
+    ownerUserId: 'owner-pkg',
+    name: 'Book $id',
+    description: '',
+    scanDepth: 4,
+    tokenBudget: null,
+    recursiveScanning: false,
+    maxRecursionDepth: 3,
+    allowEntryCascade: true,
+    tags: const <String>[],
+    creatorNotes: '',
+    extensions: const <String, dynamic>{},
+    isSystem: false,
+    visibilityScope: 'private',
+    createdAt: ts,
+    updatedAt: ts,
+    entries: const <WorldbookEntry>[],
+  );
+}
+
+CharacterWorldbookBinding _binding({
+  required String id,
+  required String worldbookId,
+  required WorldbookBindingReferenceType referenceType,
+}) {
+  final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
+  return CharacterWorldbookBinding(
+    id: id,
+    characterId: 'char-pkg',
+    worldbookId: worldbookId,
+    referenceType: referenceType,
+    createdAt: ts,
+    updatedAt: ts,
+  );
 }

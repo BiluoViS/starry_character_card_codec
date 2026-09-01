@@ -18,6 +18,7 @@ class ParsedCanonicalCharacterPackage {
     required this.character,
     required this.authorship,
     required this.worldbooks,
+    required this.worldbookBindings,
     required this.assets,
     required this.packagedAssetPayloads,
     required this.live2dAliasMappings,
@@ -45,6 +46,16 @@ class ParsedCanonicalCharacterPackage {
   final Character character;
   final CharacterAuthorship? authorship;
   final List<Worldbook> worldbooks;
+
+  /// How each decoded worldbook is attached to the character.
+  ///
+  /// For a SillyTavern card this is the card's own `character_book`, which the
+  /// importer splits out into a standalone worldbook — so it arrives as an
+  /// `embedded` binding, recording that the book came *with* the card rather than
+  /// having been linked to it. Without that mark, re-exporting the card would
+  /// silently drop its `character_book`.
+  final List<CharacterWorldbookBinding> worldbookBindings;
+
   final List<AssetDescriptor> assets;
   final List<PackagedAssetPayload> packagedAssetPayloads;
   final List<Live2dAliasMapping> live2dAliasMappings;
@@ -53,7 +64,10 @@ class ParsedCanonicalCharacterPackage {
   final String suggestedPresetName;
   final String suggestedPresetSlug;
   final String suggestedPresetDescription;
+
+  /// Preset-scoped presentation configuration. Never carries worldbooks.
   final List<CharacterPresetRelation> relations;
+
   final String sourceFormat;
   final String mediaType;
   final int size;
@@ -187,26 +201,18 @@ class CanonicalCharacterPackageParseService {
             createdAt: now,
             updatedAt: now,
           );
-    final relations = worldbooks
+    // A SillyTavern card's `character_book` is split out into a standalone
+    // worldbook, so what records that it came *with* the card is the binding's
+    // `embedded` kind. Previously this produced a worldbook relation carrying
+    // `settings['character_book_export']`, which put the same fact in a
+    // preset-scoped row and in a free-form settings key.
+    final worldbookBindings = worldbooks
         .map(
-          (worldbook) => CharacterPresetRelation(
+          (worldbook) => CharacterWorldbookBinding(
             id: _uuid.v4(),
-            presetId: '',
-            targetType: 'worldbook',
-            targetId: worldbook.id,
-            role: 'lore',
-            profile: 'default',
-            enabled: true,
-            sortOrder: 0,
-            isPrimary: false,
-            exportIncluded: true,
-            settings: const <String, dynamic>{
-              'character_book_export': true,
-              'character_book_export_priority': 10,
-            },
-            annotations: const <String, dynamic>{
-              'worldbook_source': 'imported_character_book',
-            },
+            characterId: characterId,
+            worldbookId: worldbook.id,
+            referenceType: WorldbookBindingReferenceType.embedded,
             createdAt: now,
             updatedAt: now,
           ),
@@ -217,6 +223,7 @@ class CanonicalCharacterPackageParseService {
       character: character,
       authorship: authorship,
       worldbooks: worldbooks,
+      worldbookBindings: worldbookBindings,
       assets: const <AssetDescriptor>[],
       packagedAssetPayloads: const <PackagedAssetPayload>[],
       live2dAliasMappings: const <Live2dAliasMapping>[],
@@ -227,7 +234,9 @@ class CanonicalCharacterPackageParseService {
           : '${character.name} Default',
       suggestedPresetSlug: 'default',
       suggestedPresetDescription: '',
-      relations: relations,
+      // A legacy card carries no preset-scoped presentation configuration: it has
+      // no assets, no Live2D model and no sprite sheet to order.
+      relations: const <CharacterPresetRelation>[],
       sourceFormat: lowerPath.endsWith('.charx')
           ? 'charx'
           : lowerPath.endsWith('.png')
@@ -294,6 +303,11 @@ class CanonicalCharacterPackageParseService {
         .whereType<Map<dynamic, dynamic>>()
         .map((item) => item.cast<String, dynamic>())
         .toList(growable: false);
+    final worldbookBindingList =
+        _readRequiredListJson(files, kStarryWorldbookBindingsJsonPath)
+            .whereType<Map<dynamic, dynamic>>()
+            .map((item) => item.cast<String, dynamic>())
+            .toList(growable: false);
     final presetId = (presetJson['id'] ?? manifestCharacter['preset_id'] ?? '')
         .toString()
         .trim();
@@ -449,6 +463,12 @@ class CanonicalCharacterPackageParseService {
           ),
         )
         .toList(growable: false);
+    // Parsed through the shared entity so the package and storage agree on the
+    // wire shape by construction. Unlike the relation list above, this does not
+    // re-implement field reading with local `??` fallbacks.
+    final worldbookBindings = worldbookBindingList
+        .map(CharacterWorldbookBinding.fromJson)
+        .toList(growable: false);
     validateManifestCharacterIds(
       manifestCharacterId: manifestCharacter['character_id']?.toString() ?? '',
       manifestPresetId: manifestCharacter['preset_id']?.toString() ?? '',
@@ -484,6 +504,7 @@ class CanonicalCharacterPackageParseService {
     );
     validateStarryPackageGraph(
       relations: relations,
+      worldbookBindings: worldbookBindings,
       worldbooks: worldbooks,
       assets: assets,
       live2dAliasMappings: live2dAliasMappings,
@@ -496,6 +517,7 @@ class CanonicalCharacterPackageParseService {
       character: character,
       authorship: authorship,
       worldbooks: worldbooks,
+      worldbookBindings: worldbookBindings,
       assets: assets,
       packagedAssetPayloads: packagedAssetPayloads,
       live2dAliasMappings: live2dAliasMappings,
@@ -519,6 +541,7 @@ class CanonicalCharacterPackageParseService {
       normalizedMappingsJson: <String, dynamic>{
         'manifest': manifest,
         'relations': relationList,
+        'worldbook_bindings': worldbookBindingList,
         'live2d_alias_mappings': live2dAliasMappings
             .map((item) => item.toJson())
             .toList(),

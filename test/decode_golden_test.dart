@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
 import 'package:uuid/data.dart';
@@ -212,7 +213,7 @@ void main() {
     );
 
     test(
-      'v3 JSON with embedded character_book: worldbook + relation mapping',
+      'v3 JSON with embedded character_book: worldbook + embedded binding',
       () async {
         final dir = await Directory.systemTemp.createTemp('be_golden_v3_');
         final path = '${dir.path}/aria.json';
@@ -262,14 +263,22 @@ void main() {
         expect(entry.preventRecursion, isTrue);
         expect((entry.extensions)['entry_vendor'], 42);
 
-        expect(parsed.relations, hasLength(1));
-        final rel = parsed.relations.single;
-        expect(rel.targetType, 'worldbook');
-        expect(rel.targetId, wb.id);
-        expect(rel.role, 'lore');
-        expect(rel.settings['character_book_export'], true);
-        expect(rel.settings['character_book_export_priority'], 10);
-        expect(rel.annotations['worldbook_source'], 'imported_character_book');
+        // The card's `character_book` is split out into a standalone worldbook,
+        // so what records that it arrived *with* the card is the binding kind.
+        // This replaces an assertion on a worldbook preset relation carrying
+        // `settings['character_book_export']`, which stated the same fact in a
+        // preset-scoped row plus a free-form settings key — and which the export
+        // path could not act on for any book attached through the linking UI.
+        expect(parsed.worldbookBindings, hasLength(1));
+        final binding = parsed.worldbookBindings.single;
+        expect(binding.worldbookId, wb.id);
+        expect(binding.characterId, parsed.character.id);
+        expect(binding.referenceType, WorldbookBindingReferenceType.embedded);
+        expect(binding.enabled, isTrue);
+
+        // A legacy card has no assets, Live2D model or sprite sheet, so it has
+        // no preset-scoped presentation configuration at all.
+        expect(parsed.relations, isEmpty);
 
         expect(parsed.suggestedPresetName, 'Aria Default');
         expect(parsed.suggestedPresetSlug, 'default');
