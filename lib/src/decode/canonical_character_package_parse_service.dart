@@ -538,7 +538,8 @@ class CanonicalCharacterPackageParseService {
     // `data.extensions` in the file, while Starry keeps them as first-class
     // character fields. Normalize to the internal wording right here so no
     // downstream layer ever sees `extensions`.
-    final extensions = mapOrNull(source['extensions']) ?? const <String, dynamic>{};
+    final extensions =
+        mapOrNull(source['extensions']) ?? const <String, dynamic>{};
     return <String, dynamic>{
       'name': (source['name'] ?? source['char_name'] ?? '').toString(),
       'nickname': (source['nickname'] ?? '').toString(),
@@ -623,10 +624,15 @@ class CanonicalCharacterPackageParseService {
             groupOverride: data['group_override'] as int? ?? 0,
             useGroup: data['use_group'] as bool? ?? false,
             useGroupScoring: data['use_group_scoring'] as bool? ?? false,
-            preventRecursion: data['prevent_recursion'] as bool? ?? false,
-            excludeRecursion: data['exclude_recursion'] as bool? ?? false,
+            preventRecursion:
+                coerceBoolOrNull(data['prevent_recursion']) ?? false,
+            excludeRecursion:
+                coerceBoolOrNull(data['exclude_recursion']) ?? false,
+            // A numeric value here is SillyTavern's recursion *level*; it
+            // coerces to the boolean gate while the level itself travels in
+            // `extensions.activationPolicy.delayLevel`.
             delayUntilRecursion:
-                data['delay_until_recursion'] as bool? ?? false,
+                coerceBoolOrNull(data['delay_until_recursion']) ?? false,
             automationId: (data['automation_id'] ?? '').toString(),
             addMemo: data['add_memo'] as bool? ?? false,
             characterFilter:

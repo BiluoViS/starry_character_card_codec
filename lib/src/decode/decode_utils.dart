@@ -60,6 +60,34 @@ Map<String, dynamic>? mapOrNull(Object? value) {
   return null;
 }
 
+/// Reads a boolean that a foreign dialect may have written as a number.
+///
+/// Returns `null` when the value is absent or unrecognizable, so callers keep
+/// their own default rather than silently flipping to `false`.
+///
+/// A plain `as bool?` cast is unsafe on imported world books: SillyTavern types
+/// `delayUntilRecursion` as `bool | number`, using a number to carry the
+/// recursion level. A book with "Recursion Level" set therefore arrives with an
+/// `int`, and the cast throws `type 'int' is not a subtype of type 'bool?'`,
+/// failing the entire import. The sibling recursion flags read through here too,
+/// since third-party editors emit the same numeric shape for them.
+bool? coerceBoolOrNull(Object? value) {
+  if (value == null) return null;
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  if (value is String) {
+    switch (value.trim().toLowerCase()) {
+      case 'true':
+      case '1':
+        return true;
+      case 'false':
+      case '0':
+        return false;
+    }
+  }
+  return null;
+}
+
 /// Whether [name] looks like a supported avatar image by extension.
 bool looksLikeImage(String name) {
   final lower = name.toLowerCase();

@@ -19,7 +19,8 @@ import 'package:uuid/data.dart';
 import 'package:uuid/rng.dart';
 import 'package:uuid/uuid.dart';
 
-Uuid _seededUuid(int seed) => Uuid(goptions: GlobalOptions(MathRNG(seed: seed)));
+Uuid _seededUuid(int seed) =>
+    Uuid(goptions: GlobalOptions(MathRNG(seed: seed)));
 
 final Clock _frozenClock = FrozenClock(DateTime.utc(2024, 1, 1));
 
@@ -57,7 +58,12 @@ Uint8List _pngWithCharaChunk(Map<String, dynamic> card) {
     ]);
     builder.add(ascii.encode(type));
     builder.add(data);
-    builder.add(const <int>[0, 0, 0, 0]); // CRC placeholder (decoder ignores it)
+    builder.add(const <int>[
+      0,
+      0,
+      0,
+      0,
+    ]); // CRC placeholder (decoder ignores it)
   }
 
   writeChunk('IHDR', List<int>.filled(13, 0));
@@ -137,115 +143,140 @@ Map<String, dynamic> _v3CardWithBook() => <String, dynamic>{
 
 void main() {
   group('Block E decode golden - CanonicalCharacterPackageParseService', () {
-    test('legacy JSON: alias coalescing + seeded ids + source metadata',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('be_golden_json_');
-      final path = '${dir.path}/legacy.json';
-      await File(path).writeAsString(jsonEncode(_legacyV2Card()));
+    test(
+      'legacy JSON: alias coalescing + seeded ids + source metadata',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('be_golden_json_');
+        final path = '${dir.path}/legacy.json';
+        await File(path).writeAsString(jsonEncode(_legacyV2Card()));
 
-      final parsed = await CanonicalCharacterPackageParseService(
-        uuid: _seededUuid(101),
-        clock: _frozenClock,
-      ).parse(path);
+        final parsed = await CanonicalCharacterPackageParseService(
+          uuid: _seededUuid(101),
+          clock: _frozenClock,
+        ).parse(path);
 
-      expect(parsed.normalizedCharacterJson['name'], 'Legacy Hero');
-      expect(parsed.normalizedCharacterJson['description'], 'Brave and terse.');
-      expect(parsed.normalizedCharacterJson['scenario'],
-          'A ruined city at dusk.');
-      expect(parsed.normalizedCharacterJson['first_message'],
-          'Halt. Who goes there?');
-      expect(parsed.normalizedCharacterJson['example_messages'],
-          '<START>\nUser: hi\nHero: State your business.');
-      expect(parsed.normalizedCharacterJson['tags'], <String>['legacy', 'guard']);
+        expect(parsed.normalizedCharacterJson['name'], 'Legacy Hero');
+        expect(
+          parsed.normalizedCharacterJson['description'],
+          'Brave and terse.',
+        );
+        expect(
+          parsed.normalizedCharacterJson['scenario'],
+          'A ruined city at dusk.',
+        );
+        expect(
+          parsed.normalizedCharacterJson['first_message'],
+          'Halt. Who goes there?',
+        );
+        expect(
+          parsed.normalizedCharacterJson['example_messages'],
+          '<START>\nUser: hi\nHero: State your business.',
+        );
+        expect(parsed.normalizedCharacterJson['tags'], <String>[
+          'legacy',
+          'guard',
+        ]);
 
-      // Authorship carries the attribution relation only; creator notes and
-      // character version belong to the character card body now.
-      expect(parsed.normalizedAuthorshipJson.containsKey('creator_notes'),
-          isFalse);
-      expect(
-          parsed.normalizedAuthorshipJson
-              .containsKey('source_character_version'),
-          isFalse);
-      expect(parsed.normalizedCharacterJson['creator_notes'],
-          'legacy import note');
-      expect(parsed.normalizedCharacterJson['character_version'], '2.1');
-      expect(parsed.character.creatorNotes, 'legacy import note');
-      expect(parsed.character.characterVersion, '2.1');
-      // No talkativeness in the legacy file -> neutral default, never null.
-      expect(parsed.character.talkativeness, 0.5);
+        // Authorship carries the attribution relation only; creator notes and
+        // character version belong to the character card body now.
+        expect(
+          parsed.normalizedAuthorshipJson.containsKey('creator_notes'),
+          isFalse,
+        );
+        expect(
+          parsed.normalizedAuthorshipJson.containsKey(
+            'source_character_version',
+          ),
+          isFalse,
+        );
+        expect(
+          parsed.normalizedCharacterJson['creator_notes'],
+          'legacy import note',
+        );
+        expect(parsed.normalizedCharacterJson['character_version'], '2.1');
+        expect(parsed.character.creatorNotes, 'legacy import note');
+        expect(parsed.character.characterVersion, '2.1');
+        // No talkativeness in the legacy file -> neutral default, never null.
+        expect(parsed.character.talkativeness, 0.5);
 
-      expect(parsed.worldbooks, isEmpty);
-      expect(parsed.relations, isEmpty);
+        expect(parsed.worldbooks, isEmpty);
+        expect(parsed.relations, isEmpty);
 
-      expect(parsed.sourceFormat, 'json');
-      expect(parsed.mediaType, 'application/json');
-      expect(parsed.originalFilename, 'legacy.json');
-      expect(parsed.character.name, 'Legacy Hero');
+        expect(parsed.sourceFormat, 'json');
+        expect(parsed.mediaType, 'application/json');
+        expect(parsed.originalFilename, 'legacy.json');
+        expect(parsed.character.name, 'Legacy Hero');
 
-      await dir.delete(recursive: true);
-    });
+        await dir.delete(recursive: true);
+      },
+    );
 
-    test('v3 JSON with embedded character_book: worldbook + relation mapping',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('be_golden_v3_');
-      final path = '${dir.path}/aria.json';
-      await File(path).writeAsString(jsonEncode(_v3CardWithBook()));
+    test(
+      'v3 JSON with embedded character_book: worldbook + relation mapping',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('be_golden_v3_');
+        final path = '${dir.path}/aria.json';
+        await File(path).writeAsString(jsonEncode(_v3CardWithBook()));
 
-      final parsed = await CanonicalCharacterPackageParseService(
-        uuid: _seededUuid(202),
-        clock: _frozenClock,
-      ).parse(path);
+        final parsed = await CanonicalCharacterPackageParseService(
+          uuid: _seededUuid(202),
+          clock: _frozenClock,
+        ).parse(path);
 
-      expect(parsed.normalizedCharacterJson['name'], 'Aria');
-      expect(parsed.normalizedCharacterJson['alternate_greetings'],
-          <String>['Oh, a visitor!', 'You again?']);
-      // v3 `data.extensions.talkativeness` / `depth_prompt` are lifted to the
-      // internal first-class character fields at this codec boundary.
-      expect(parsed.character.talkativeness, 0.8);
-      expect(parsed.character.depthPrompt, isNotNull);
-      expect(parsed.character.depthPrompt!.text, 'Stay mysterious.');
-      expect(parsed.character.depthPrompt!.depth, 2);
-      expect(parsed.character.creatorNotes, 'v3 note');
-      expect(parsed.character.characterVersion, '3.4');
+        expect(parsed.normalizedCharacterJson['name'], 'Aria');
+        expect(parsed.normalizedCharacterJson['alternate_greetings'], <String>[
+          'Oh, a visitor!',
+          'You again?',
+        ]);
+        // v3 `data.extensions.talkativeness` / `depth_prompt` are lifted to the
+        // internal first-class character fields at this codec boundary.
+        expect(parsed.character.talkativeness, 0.8);
+        expect(parsed.character.depthPrompt, isNotNull);
+        expect(parsed.character.depthPrompt!.text, 'Stay mysterious.');
+        expect(parsed.character.depthPrompt!.depth, 2);
+        expect(parsed.character.creatorNotes, 'v3 note');
+        expect(parsed.character.characterVersion, '3.4');
 
-      final book = parsed.normalizedCharacterJson['character_book']
-          as Map<String, dynamic>;
-      expect((book['extensions'] as Map)['wb_vendor'], 'x');
+        final book =
+            parsed.normalizedCharacterJson['character_book']
+                as Map<String, dynamic>;
+        expect((book['extensions'] as Map)['wb_vendor'], 'x');
 
-      expect(parsed.worldbooks, hasLength(1));
-      final wb = parsed.worldbooks.single;
-      expect(wb.name, 'Library Lore');
-      expect(wb.scanDepth, 6);
-      expect(wb.recursiveScanning, isTrue);
-      expect(wb.entries, hasLength(1));
+        expect(parsed.worldbooks, hasLength(1));
+        final wb = parsed.worldbooks.single;
+        expect(wb.name, 'Library Lore');
+        expect(wb.scanDepth, 6);
+        expect(wb.recursiveScanning, isTrue);
+        expect(wb.entries, hasLength(1));
 
-      final entry = wb.entries.single;
-      expect(entry.entryUid, '7');
-      expect(entry.comment, 'The Index');
-      expect(entry.content, 'Everything is catalogued.');
-      expect(entry.keys, <String>['index', 'catalog']);
-      expect(entry.secondaryKeys, <String>['archive']);
-      expect(entry.probability, 80);
-      expect(entry.depth, 3);
-      expect(entry.groupName, 'core');
-      expect(entry.groupWeight, 5);
-      expect(entry.preventRecursion, isTrue);
-      expect((entry.extensions)['entry_vendor'], 42);
+        final entry = wb.entries.single;
+        expect(entry.entryUid, '7');
+        expect(entry.comment, 'The Index');
+        expect(entry.content, 'Everything is catalogued.');
+        expect(entry.keys, <String>['index', 'catalog']);
+        expect(entry.secondaryKeys, <String>['archive']);
+        expect(entry.probability, 80);
+        expect(entry.depth, 3);
+        expect(entry.groupName, 'core');
+        expect(entry.groupWeight, 5);
+        expect(entry.preventRecursion, isTrue);
+        expect((entry.extensions)['entry_vendor'], 42);
 
-      expect(parsed.relations, hasLength(1));
-      final rel = parsed.relations.single;
-      expect(rel.targetType, 'worldbook');
-      expect(rel.targetId, wb.id);
-      expect(rel.role, 'lore');
-      expect(rel.settings['character_book_export'], true);
-      expect(rel.settings['character_book_export_priority'], 10);
-      expect(rel.annotations['worldbook_source'], 'imported_character_book');
+        expect(parsed.relations, hasLength(1));
+        final rel = parsed.relations.single;
+        expect(rel.targetType, 'worldbook');
+        expect(rel.targetId, wb.id);
+        expect(rel.role, 'lore');
+        expect(rel.settings['character_book_export'], true);
+        expect(rel.settings['character_book_export_priority'], 10);
+        expect(rel.annotations['worldbook_source'], 'imported_character_book');
 
-      expect(parsed.suggestedPresetName, 'Aria Default');
-      expect(parsed.suggestedPresetSlug, 'default');
+        expect(parsed.suggestedPresetName, 'Aria Default');
+        expect(parsed.suggestedPresetSlug, 'default');
 
-      await dir.delete(recursive: true);
-    });
+        await dir.delete(recursive: true);
+      },
+    );
 
     test('PNG chara chunk: decodes card + captures avatar bytes', () async {
       final dir = await Directory.systemTemp.createTemp('be_golden_png_');
@@ -284,95 +315,272 @@ void main() {
   });
 
   group('Block E decode golden - CardParseService', () {
-    test('parseCharacterFile (JSON): canonical spec + draft + embedded book',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('be_golden_cps_');
-      final path = '${dir.path}/aria.json';
-      await File(path).writeAsString(jsonEncode(_v3CardWithBook()));
+    test(
+      'parseCharacterFile (JSON): canonical spec + draft + embedded book',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('be_golden_cps_');
+        final path = '${dir.path}/aria.json';
+        await File(path).writeAsString(jsonEncode(_v3CardWithBook()));
+
+        final parsed = await CardParseService(
+          uuid: _seededUuid(404),
+          clock: _frozenClock,
+        ).parseCharacterFile(path);
+
+        expect(parsed.canonicalJson['spec'], 'chara_card_v3');
+        expect(parsed.canonicalJson['spec_version'], '3.0');
+        expect(parsed.draft.name, 'Aria');
+        expect(parsed.draft.nickname, 'Ari');
+        expect(parsed.draft.characterVersion, '3.4');
+        expect(parsed.draft.tags, <String>['library', 'lore']);
+        expect(parsed.draft.alternateGreetings, <String>[
+          'Oh, a visitor!',
+          'You again?',
+        ]);
+
+        // `extensions` only exists at the v3 file protocol edge: the canonical
+        // image keeps vendor keys verbatim, while the internal draft exposes
+        // talkativeness / depth_prompt as first-class fields (no `extensions`).
+        final canonicalData =
+            parsed.canonicalJson['data'] as Map<String, dynamic>;
+        final canonicalExtensions =
+            canonicalData['extensions'] as Map<String, dynamic>;
+        expect(canonicalExtensions['unknown_vendor_flag'], true);
+        expect(parsed.draft.talkativeness, 0.8);
+        expect(parsed.draft.depthPrompt, isNotNull);
+        expect(parsed.draft.depthPrompt!.text, 'Stay mysterious.');
+        expect(parsed.draft.depthPrompt!.depth, 2);
+        expect(parsed.draft.depthPrompt!.role, 'system');
+        expect(parsed.draft.creatorNotes, 'v3 note');
+
+        expect(parsed.embeddedWorldBook, isNotNull);
+        final book = parsed.embeddedWorldBook!;
+        expect(book.name, 'Library Lore');
+        expect(book.entries, hasLength(1));
+        expect(book.entries.single.comment, 'The Index');
+
+        await dir.delete(recursive: true);
+      },
+    );
+
+    test(
+      'parseWorldBookFile (JSON): canonical normalization + advanced fields',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('be_golden_wb_');
+        final path = '${dir.path}/book.json';
+        final book = <String, dynamic>{
+          'name': 'Standalone Lore',
+          'description': 'A separate world book file.',
+          'scan_depth': 5,
+          'token_budget': 2048,
+          'recursive_scanning': true,
+          'extensions': <String, dynamic>{'top_vendor': 'y'},
+          'entries': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'uid': 11,
+              'comment': 'Prime',
+              'content': 'Prime content.',
+              'keys': <String>['prime'],
+              'enabled': true,
+              'position': 'after_char',
+              'probability': 55,
+              'group': 'g1',
+              'group_override': 1,
+              'vectorized': true,
+              'extensions': <String, dynamic>{'entry_v': 9},
+            },
+          ],
+        };
+        await File(path).writeAsString(jsonEncode(book));
+
+        final parsed = await CardParseService(
+          uuid: _seededUuid(505),
+          clock: _frozenClock,
+        ).parseWorldBookFile(path);
+
+        expect(parsed.canonicalJson['name'], 'Standalone Lore');
+        expect(parsed.canonicalJson['scan_depth'], 5);
+        expect(parsed.canonicalJson['token_budget'], 2048);
+        expect(parsed.canonicalJson['recursive_scanning'], true);
+        expect((parsed.canonicalJson['extensions'] as Map)['top_vendor'], 'y');
+
+        expect(parsed.draft.entries, hasLength(1));
+        final entry = parsed.draft.entries.single;
+        final entryJson =
+            _stripTimestamps(entry.toJson()) as Map<String, dynamic>;
+        expect(entryJson['comment'], 'Prime');
+        expect(entryJson['content'], 'Prime content.');
+
+        await dir.delete(recursive: true);
+      },
+    );
+
+    // Book-level scan/cascade settings and authoring metadata used to be dropped
+    // on this path: neither `_normalizeWorldBookJson` nor `_worldBookFromJson`
+    // read them, so a file asking for `max_recursion_depth: 7` silently ran at
+    // the default 3. The gap was one-directional and therefore invisible in a
+    // naive round trip test written against our own exports: `toCanonicalJson`
+    // has always *written* all four, so export → import lost them without any
+    // error. Assert non-default values for every field so a future regression
+    // shows up as a concrete mismatch rather than an accidental agreement with
+    // the defaults.
+    test('parseWorldBookFile (JSON): book-level fields survive', () async {
+      final dir = await Directory.systemTemp.createTemp('be_golden_wb_book_');
+      final path = '${dir.path}/book.json';
+      await File(path).writeAsString(
+        jsonEncode(<String, dynamic>{
+          'name': 'Cascade Lore',
+          'description': 'Book-level settings.',
+          'scan_depth': 6,
+          'token_budget': 4096,
+          'recursive_scanning': true,
+          'max_recursion_depth': 7,
+          'allow_entry_cascade': false,
+          'tags': <String>['lore', 'cascade'],
+          'creator_notes': 'Mind the recursion depth.',
+          'entries': <Map<String, dynamic>>[
+            <String, dynamic>{'uid': 1, 'content': 'x'},
+          ],
+        }),
+      );
 
       final parsed = await CardParseService(
-        uuid: _seededUuid(404),
+        uuid: _seededUuid(707),
         clock: _frozenClock,
-      ).parseCharacterFile(path);
+      ).parseWorldBookFile(path);
 
-      expect(parsed.canonicalJson['spec'], 'chara_card_v3');
-      expect(parsed.canonicalJson['spec_version'], '3.0');
-      expect(parsed.draft.name, 'Aria');
-      expect(parsed.draft.nickname, 'Ari');
-      expect(parsed.draft.characterVersion, '3.4');
-      expect(parsed.draft.tags, <String>['library', 'lore']);
-      expect(parsed.draft.alternateGreetings,
-          <String>['Oh, a visitor!', 'You again?']);
+      // The canonical image is what the draft is built from, so the keys have to
+      // survive there too — dropping them mid-way is unrecoverable downstream.
+      expect(parsed.canonicalJson['max_recursion_depth'], 7);
+      expect(parsed.canonicalJson['allow_entry_cascade'], false);
+      expect(parsed.canonicalJson['tags'], <String>['lore', 'cascade']);
+      expect(parsed.canonicalJson['creator_notes'], 'Mind the recursion depth.');
 
-      // `extensions` only exists at the v3 file protocol edge: the canonical
-      // image keeps vendor keys verbatim, while the internal draft exposes
-      // talkativeness / depth_prompt as first-class fields (no `extensions`).
-      final canonicalData =
-          parsed.canonicalJson['data'] as Map<String, dynamic>;
-      final canonicalExtensions =
-          canonicalData['extensions'] as Map<String, dynamic>;
-      expect(canonicalExtensions['unknown_vendor_flag'], true);
-      expect(parsed.draft.talkativeness, 0.8);
-      expect(parsed.draft.depthPrompt, isNotNull);
-      expect(parsed.draft.depthPrompt!.text, 'Stay mysterious.');
-      expect(parsed.draft.depthPrompt!.depth, 2);
-      expect(parsed.draft.depthPrompt!.role, 'system');
-      expect(parsed.draft.creatorNotes, 'v3 note');
-
-      expect(parsed.embeddedWorldBook, isNotNull);
-      final book = parsed.embeddedWorldBook!;
-      expect(book.name, 'Library Lore');
-      expect(book.entries, hasLength(1));
-      expect(book.entries.single.comment, 'The Index');
+      final draft = parsed.draft;
+      expect(draft.recursiveScanning, true);
+      // The one with runtime teeth: caps keyword cascading once recursive
+      // scanning is on.
+      expect(draft.maxRecursionDepth, 7);
+      expect(draft.allowEntryCascade, false);
+      expect(draft.tags, <String>['lore', 'cascade']);
+      expect(draft.creatorNotes, 'Mind the recursion depth.');
 
       await dir.delete(recursive: true);
     });
 
-    test('parseWorldBookFile (JSON): canonical normalization + advanced fields',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('be_golden_wb_');
+    test('parseWorldBookFile (JSON): book-level defaults when absent', () async {
+      final dir = await Directory.systemTemp.createTemp('be_golden_wb_def_');
       final path = '${dir.path}/book.json';
-      final book = <String, dynamic>{
-        'name': 'Standalone Lore',
-        'description': 'A separate world book file.',
-        'scan_depth': 5,
-        'token_budget': 2048,
-        'recursive_scanning': true,
-        'extensions': <String, dynamic>{'top_vendor': 'y'},
-        'entries': <Map<String, dynamic>>[
-          <String, dynamic>{
-            'uid': 11,
-            'comment': 'Prime',
-            'content': 'Prime content.',
-            'keys': <String>['prime'],
-            'enabled': true,
-            'position': 'after_char',
-            'probability': 55,
-            'group': 'g1',
-            'group_override': 1,
-            'vectorized': true,
-            'extensions': <String, dynamic>{'entry_v': 9},
-          },
-        ],
-      };
-      await File(path).writeAsString(jsonEncode(book));
+      await File(path).writeAsString(
+        jsonEncode(<String, dynamic>{
+          'name': 'Bare Lore',
+          'entries': <Map<String, dynamic>>[
+            <String, dynamic>{'uid': 1, 'content': 'x'},
+          ],
+        }),
+      );
 
       final parsed = await CardParseService(
-        uuid: _seededUuid(505),
+        uuid: _seededUuid(708),
         clock: _frozenClock,
       ).parseWorldBookFile(path);
 
-      expect(parsed.canonicalJson['name'], 'Standalone Lore');
-      expect(parsed.canonicalJson['scan_depth'], 5);
-      expect(parsed.canonicalJson['token_budget'], 2048);
-      expect(parsed.canonicalJson['recursive_scanning'], true);
-      expect((parsed.canonicalJson['extensions'] as Map)['top_vendor'], 'y');
+      // SillyTavern exports carry none of these, which is the common case; the
+      // defaults must match the `.starry` package path
+      // (`canonical_character_package_parse_service.dart`) so the same book does
+      // not behave differently depending on which container it arrived in.
+      expect(parsed.draft.maxRecursionDepth, 3);
+      expect(parsed.draft.allowEntryCascade, true);
+      expect(parsed.draft.tags, isEmpty);
+      expect(parsed.draft.creatorNotes, isEmpty);
 
-      expect(parsed.draft.entries, hasLength(1));
-      final entry = parsed.draft.entries.single;
-      final entryJson = _stripTimestamps(entry.toJson()) as Map<String, dynamic>;
-      expect(entryJson['comment'], 'Prime');
-      expect(entryJson['content'], 'Prime content.');
+      await dir.delete(recursive: true);
+    });
+
+    test(
+      'parseWorldBookFile (JSON): export → import round trip is closed',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('be_golden_wb_rt_');
+        final path = '${dir.path}/book.json';
+        await File(path).writeAsString(
+          jsonEncode(<String, dynamic>{
+            'name': 'Round Trip',
+            'scan_depth': 6,
+            'token_budget': 4096,
+            'recursive_scanning': true,
+            'max_recursion_depth': 7,
+            'allow_entry_cascade': false,
+            'tags': <String>['a'],
+            'creator_notes': 'notes',
+            'entries': <Map<String, dynamic>>[
+              <String, dynamic>{'uid': 1, 'content': 'x'},
+            ],
+          }),
+        );
+
+        final service = CardParseService(
+          uuid: _seededUuid(709),
+          clock: _frozenClock,
+        );
+        final first = await service.parseWorldBookFile(path);
+
+        // Re-import our own export. This is the check that would have caught the
+        // gap: the writer was already complete, only the reader was short, so
+        // every book lost these four fields each time it made the trip.
+        final rePath = '${dir.path}/book2.json';
+        await File(rePath).writeAsString(
+          jsonEncode(first.draft.toCanonicalJson()),
+        );
+        final second = await service.parseWorldBookFile(rePath);
+
+        expect(second.draft.scanDepth, first.draft.scanDepth);
+        expect(second.draft.tokenBudget, first.draft.tokenBudget);
+        expect(second.draft.recursiveScanning, first.draft.recursiveScanning);
+        expect(second.draft.maxRecursionDepth, first.draft.maxRecursionDepth);
+        expect(second.draft.allowEntryCascade, first.draft.allowEntryCascade);
+        expect(second.draft.tags, first.draft.tags);
+        expect(second.draft.creatorNotes, first.draft.creatorNotes);
+
+        await dir.delete(recursive: true);
+      },
+    );
+
+    test('embedded character_book: book-level fields survive', () async {
+      final dir = await Directory.systemTemp.createTemp('be_golden_emb_book_');
+      final path = '${dir.path}/card.json';
+      await File(path).writeAsString(
+        jsonEncode(<String, dynamic>{
+          'spec': 'chara_card_v2',
+          'spec_version': '2.0',
+          'data': <String, dynamic>{
+            'name': 'Booked',
+            'character_book': <String, dynamic>{
+              'name': 'Inner Lore',
+              'recursive_scanning': true,
+              'max_recursion_depth': 9,
+              'allow_entry_cascade': false,
+              'tags': <String>['inner'],
+              'creator_notes': 'embedded notes',
+              'entries': <Map<String, dynamic>>[
+                <String, dynamic>{'uid': 1, 'content': 'x'},
+              ],
+            },
+          },
+        }),
+      );
+
+      final parsed = await CardParseService(
+        uuid: _seededUuid(710),
+        clock: _frozenClock,
+      ).parseCharacterFile(path);
+
+      // Standalone books and embedded ones share `_worldBookFromJson`, so this
+      // guards against a future fix that only patches the standalone entry point.
+      final book = parsed.embeddedWorldBook!;
+      expect(book.maxRecursionDepth, 9);
+      expect(book.allowEntryCascade, false);
+      expect(book.tags, <String>['inner']);
+      expect(book.creatorNotes, 'embedded notes');
 
       await dir.delete(recursive: true);
     });

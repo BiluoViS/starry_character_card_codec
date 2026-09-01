@@ -16,7 +16,8 @@ import 'package:uuid/data.dart';
 import 'package:uuid/rng.dart';
 import 'package:uuid/uuid.dart';
 
-Uuid _seededUuid(int seed) => Uuid(goptions: GlobalOptions(MathRNG(seed: seed)));
+Uuid _seededUuid(int seed) =>
+    Uuid(goptions: GlobalOptions(MathRNG(seed: seed)));
 
 final Clock _frozenClock = FrozenClock(DateTime.utc(2024, 1, 1));
 
@@ -45,18 +46,17 @@ void main() {
 
     test('exportCharacterJson embeds character_book under data', () {
       final book = WorldBookDraft.empty(id: 'wb-e', now: DateTime.utc(2026));
-      final withBook = jsonDecode(
-        service.exportCharacterJson(
-          _draft(),
-          embeddedWorldBook: book,
-        ),
-      ) as Map<String, dynamic>;
+      final withBook =
+          jsonDecode(
+                service.exportCharacterJson(_draft(), embeddedWorldBook: book),
+              )
+              as Map<String, dynamic>;
       final data = withBook['data'] as Map<String, dynamic>;
       expect(data.containsKey('character_book'), isTrue);
 
-      final withoutBook = jsonDecode(
-        service.exportCharacterJson(_draft()),
-      ) as Map<String, dynamic>;
+      final withoutBook =
+          jsonDecode(service.exportCharacterJson(_draft()))
+              as Map<String, dynamic>;
       final dataNoBook =
           (withoutBook['data'] as Map?)?.cast<String, dynamic>() ??
           const <String, dynamic>{};
@@ -70,7 +70,14 @@ void main() {
       expect(
         pngBytes.sublist(0, 8),
         orderedEquals(const <int>[
-          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+          0x0D,
+          0x0A,
+          0x1A,
+          0x0A,
         ]),
       );
       final embedded = extractPngTextChunk(pngBytes, 'chara');
@@ -113,20 +120,28 @@ void main() {
     test('exportWorldBookJson emits canonical draft json', () {
       final book = WorldBookDraft.empty(id: 'wb-e2', now: DateTime.utc(2026));
       final decoded =
-          jsonDecode(service.exportWorldBookJson(book))
-              as Map<String, dynamic>;
+          jsonDecode(service.exportWorldBookJson(book)) as Map<String, dynamic>;
       expect(decoded, equals(book.toCanonicalJson()));
     });
 
     test('resolvePreviewImage falls back to placeholder png', () async {
-      final resolved = await service.resolvePreviewImage(
-        const <String?>[null, '', '/no/such/file.png'],
-      );
+      final resolved = await service.resolvePreviewImage(const <String?>[
+        null,
+        '',
+        '/no/such/file.png',
+      ]);
       expect(resolved.extension, '.png');
       expect(
         resolved.bytes.sublist(0, 8),
         orderedEquals(const <int>[
-          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+          0x0D,
+          0x0A,
+          0x1A,
+          0x0A,
         ]),
       );
     });

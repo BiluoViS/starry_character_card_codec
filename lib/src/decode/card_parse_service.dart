@@ -8,6 +8,7 @@ import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:uuid/uuid.dart';
 
 import 'decode_utils.dart';
+import 'sillytavern_worldbook_dialect.dart';
 
 /// Result of parsing a character import file into a draft-oriented model.
 class ParsedCharacterPackage {
@@ -31,10 +32,14 @@ class ParsedWorldBookPackage {
   const ParsedWorldBookPackage({
     required this.draft,
     required this.canonicalJson,
+    this.warnings = const <String>[],
   });
 
   final WorldBookDraft draft;
   final Map<String, dynamic> canonicalJson;
+
+  /// Non-fatal import diagnostics, e.g. entries lost to duplicate JSON keys.
+  final List<String> warnings;
 }
 
 /// Decodes character-card and world-book import files into draft models.
@@ -159,13 +164,24 @@ class CardParseService {
     if (!normalizedPath.toLowerCase().endsWith('.json')) {
       throw const FormatException('Only JSON world books are supported');
     }
-    final jsonMap =
-        jsonDecode(await File(normalizedPath).readAsString())
-            as Map<String, dynamic>;
+    final rawJson = await File(normalizedPath).readAsString();
+    final duplicateEntryKeys = findDuplicateWorldBookEntryKeys(rawJson);
+    final jsonMap = jsonDecode(rawJson) as Map<String, dynamic>;
     final now = _clock.now();
-    final canonical = _normalizeWorldBookJson(jsonMap);
+    final warnings = <String>[
+      if (duplicateEntryKeys.isNotEmpty)
+        'World book contains duplicate entry IDs: '
+            '${duplicateEntryKeys.join(', ')}. JSON keeps only the last value '
+            'for each duplicate ID, so earlier ones were lost; check the source '
+            'file.',
+    ];
+    final canonical = _normalizeWorldBookJson(jsonMap, warnings: warnings);
     final draft = _worldBookFromJson(canonical, id: _uuid.v4(), now: now);
-    return ParsedWorldBookPackage(draft: draft, canonicalJson: canonical);
+    return ParsedWorldBookPackage(
+      draft: draft,
+      canonicalJson: canonical,
+      warnings: List<String>.unmodifiable(warnings),
+    );
   }
 
   CharacterDepthPrompt? _readDepthPrompt(dynamic raw) {
@@ -254,20 +270,51 @@ class CardParseService {
     return {'spec': 'chara_card_v3', 'spec_version': '3.0', 'data': data};
   }
 
-  Map<String, dynamic> _normalizeWorldBookJson(Map<String, dynamic> json) {
-    if (json['entries'] is! List) {
-      throw const FormatException('World book JSON must contain entries');
-    }
+  /// Normalizes a world-book payload into Starry's canonical shape.
+  ///
+  /// Accepts both canonical input (`entries` list, snake_case keys) and
+  /// SillyTavern exports (`entries` object map, camelCase keys). Dialect keys are
+  /// read only as fallbacks, so canonical input is unaffected.
+  ///
+  /// [warnings] collects non-fatal translation diagnostics. It is optional
+  /// because the embedded-`character_book` path has no diagnostics channel of its
+  /// own yet ([ParsedCharacterPackage] exposes no warnings); those entries are
+  /// still translated identically, their diagnostics are simply dropped rather
+  /// than widening a public type in this pass.
+  Map<String, dynamic> _normalizeWorldBookJson(
+    Map<String, dynamic> json, {
+    List<String>? warnings,
+  }) {
+    final normalized = normalizeWorldBookEntries(json['entries']);
     return {
       'name': _pickString(json, ['name']) ?? '',
       'description': _pickString(json, ['description']) ?? '',
       'scan_depth': _pickInt(json['scan_depth']) ?? 4,
       'token_budget': _pickInt(json['token_budget']),
       'recursive_scanning': _pickBool(json['recursive_scanning']) ?? false,
+      // Book-level scan/cascade settings and authoring metadata. These have to be
+      // carried here as well as in `_worldBookFromJson`: this map *is* the
+      // canonical image the draft is then built from, so a key dropped here can
+      // never be recovered downstream.
+      //
+      // `max_recursion_depth` is the one with runtime teeth — it caps keyword
+      // cascading once `recursive_scanning` is on, so dropping it silently pinned
+      // every book to the default 3 no matter what the file asked for. The
+      // `.starry` package path (`canonical_character_package_parse_service.dart`)
+      // has always read all four; only this JSON path was short.
+      'max_recursion_depth': _pickInt(json['max_recursion_depth']) ?? 3,
+      'allow_entry_cascade': _pickBool(json['allow_entry_cascade']) ?? true,
+      'tags': _pickList(json['tags']) ?? const <String>[],
+      'creator_notes': _pickString(json, ['creator_notes']) ?? '',
       'extensions': mapOrNull(json['extensions']) ?? const <String, dynamic>{},
-      'entries': (json['entries'] as List<dynamic>)
-          .whereType<Map<dynamic, dynamic>>()
-          .map(Map<String, dynamic>.from)
+      'entries': normalized.entries
+          .map(
+            (entry) => translateWorldBookEntryDialect(
+              entry,
+              sourceEntriesWereMap: json['entries'] is Map,
+              warnings: warnings,
+            ),
+          )
           .toList(),
     };
   }
@@ -291,6 +338,10 @@ class CardParseService {
       scanDepth: _pickInt(json['scan_depth']) ?? 4,
       tokenBudget: _pickInt(json['token_budget']),
       recursiveScanning: _pickBool(json['recursive_scanning']) ?? false,
+      maxRecursionDepth: _pickInt(json['max_recursion_depth']) ?? 3,
+      allowEntryCascade: _pickBool(json['allow_entry_cascade']) ?? true,
+      tags: _pickList(json['tags']) ?? const <String>[],
+      creatorNotes: _pickString(json, ['creator_notes']) ?? '',
       extensions: mapOrNull(json['extensions']) ?? const <String, dynamic>{},
       entries: entries,
       createdAt: now,
