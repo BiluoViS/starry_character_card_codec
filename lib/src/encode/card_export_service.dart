@@ -1,10 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:image/image.dart' as img;
-import 'package:path/path.dart' as p;
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 
@@ -12,33 +10,31 @@ import '../schema/starry_package_schema.dart';
 
 /// Reason a `.starry` self-contained package cannot be exported.
 enum StarryExportPreflightIssueCode {
-  missingLocalPath,
-  missingLocalFile,
-  unreadableLocalFile,
+  /// The package references media whose bytes are not in hand.
+  ///
+  /// The only way a `.starry` export can be blocked now. Media is addressed by
+  /// content, so it is either materialized — in which case the caller holds the
+  /// bytes — or it is not. The three former codes all described states of a
+  /// filesystem path (`empty`, `missing`, `unreadable`), and a content address is
+  /// precisely what a path is not.
+  unavailableContent,
 }
 
 /// A single blocking issue discovered while preflighting a `.starry` export.
 class StarryExportPreflightIssue {
   const StarryExportPreflightIssue({
-    required this.assetId,
-    required this.assetKind,
+    required this.contentHash,
     required this.code,
-    this.localPath,
   });
 
-  final String assetId;
-  final String assetKind;
+  /// Address of the media that cannot be packaged.
+  final String contentHash;
   final StarryExportPreflightIssueCode code;
-  final String? localPath;
 
   String describe() {
     switch (code) {
-      case StarryExportPreflightIssueCode.missingLocalPath:
-        return '$assetId ($assetKind): localPath is empty';
-      case StarryExportPreflightIssueCode.missingLocalFile:
-        return '$assetId ($assetKind): file is missing at ${localPath ?? '<unknown>'}';
-      case StarryExportPreflightIssueCode.unreadableLocalFile:
-        return '$assetId ($assetKind): file is not readable at ${localPath ?? '<unknown>'}';
+      case StarryExportPreflightIssueCode.unavailableContent:
+        return '$contentHash: bytes are not available locally';
     }
   }
 }
@@ -52,7 +48,7 @@ class StarryExportPreflightResult {
   bool get canExport => issues.isEmpty;
 }
 
-/// Thrown when a `.starry` export is attempted with unresolved local payloads.
+/// Thrown when a `.starry` export is attempted with unresolved payloads.
 class StarryExportPreflightException implements Exception {
   const StarryExportPreflightException(this.issues);
 
@@ -63,11 +59,44 @@ class StarryExportPreflightException implements Exception {
       return 'Cannot export .starry package';
     }
     final details = issues.map((item) => item.describe()).join('; ');
-    return 'Cannot export self-contained .starry package. Missing local payloads: $details. Download resources locally and retry.';
+    return 'Cannot export self-contained .starry package. Unavailable payloads: $details. Download resources locally and retry.';
   }
 
   @override
   String toString() => message;
+}
+
+/// Media packaged into a `.starry` archive, addressed by its content.
+///
+/// Replaces `AssetDescriptor` on the export boundary. The descriptor carried
+/// storage-location fields — `ownerUserId`, `bucketName`, `objectKey`,
+/// `localPath`, `syncState` — that describe where a row lived in one particular
+/// installation, none of which belong in an exchange format: they are meaningless
+/// to whoever opens the archive, and re-importing them would resurrect another
+/// device's storage layout.
+///
+/// Bytes are held rather than fetched, so an instance is proof the media exists.
+/// A path-shaped input could always name a file that had since been moved, which
+/// is what made "export claims media it cannot produce" reachable.
+class StarryExportMedia {
+  const StarryExportMedia({
+    required this.contentHash,
+    required this.mediaType,
+    required this.bytes,
+    this.originalFilename,
+  });
+
+  /// sha256 of [bytes]. Also the id relations use to reference this media, so the
+  /// archive needs no separate asset-id space.
+  final String contentHash;
+
+  /// MIME type, empty when unknown. Only used to choose a file extension.
+  final String mediaType;
+
+  final Uint8List bytes;
+
+  /// Filename to prefer inside the archive, when the source had a meaningful one.
+  final String? originalFilename;
 }
 
 /// Fully-decomposed input for building a self-contained `.starry` archive.
@@ -84,7 +113,7 @@ class StarryPackageExportInput {
     required this.relations,
     required this.worldbookBindings,
     required this.worldbooks,
-    required this.assets,
+    required this.media,
     required this.live2dAliasMappings,
     required this.live2dBindings,
     required this.layeredSpriteMappings,
@@ -94,7 +123,7 @@ class StarryPackageExportInput {
   final CharacterAuthorship? authorship;
   final CharacterPreset preset;
 
-  /// Preset-scoped presentation configuration: assets, Live2D, sprite sheets.
+  /// Preset-scoped presentation configuration: media, Live2D, sprite sheets.
   ///
   /// Worldbooks are not in here — they arrive via [worldbookBindings], which is
   /// scoped to the character rather than to one of its presets.
@@ -108,7 +137,10 @@ class StarryPackageExportInput {
   final List<CharacterWorldbookBinding> worldbookBindings;
 
   final List<Worldbook> worldbooks;
-  final List<AssetDescriptor> assets;
+
+  /// Media reachable from [relations] and from the Live2D / sprite bundles.
+  final List<StarryExportMedia> media;
+
   final List<Live2dAliasMapping> live2dAliasMappings;
   final List<Live2dBinding> live2dBindings;
   final List<LayeredSpriteMapping> layeredSpriteMappings;
@@ -147,20 +179,22 @@ class CardExportService {
   Future<Uint8List> exportCharacterPng(
     CharacterDraft draft, {
     WorldBookDraft? embeddedWorldBook,
+    List<Uint8List?> previewCandidates = const <Uint8List?>[],
   }) {
     return exportCardPng(
       exportCharacterJson(draft, embeddedWorldBook: embeddedWorldBook),
-      _characterPreviewCandidatePaths(draft),
+      previewCandidates,
     );
   }
 
   Future<Uint8List> exportCharacterCharX(
     CharacterDraft draft, {
     WorldBookDraft? embeddedWorldBook,
+    List<Uint8List?> previewCandidates = const <Uint8List?>[],
   }) {
     return exportCardCharX(
       exportCharacterJson(draft, embeddedWorldBook: embeddedWorldBook),
-      _characterPreviewCandidatePaths(draft),
+      previewCandidates,
     );
   }
 
@@ -168,13 +202,13 @@ class CardExportService {
     return const JsonEncoder.withIndent('  ').convert(draft.toCanonicalJson());
   }
 
-  /// Embeds [cardJson] as a `chara` PNG `tEXt` chunk on the first readable
-  /// preview image found among [previewCandidatePaths] (placeholder otherwise).
+  /// Embeds [cardJson] as a `chara` PNG `tEXt` chunk on the first usable preview
+  /// image among [previewCandidates] (generated placeholder otherwise).
   Future<Uint8List> exportCardPng(
     String cardJson,
-    List<String?> previewCandidatePaths,
+    List<Uint8List?> previewCandidates,
   ) async {
-    final preview = await resolvePreviewImage(previewCandidatePaths);
+    final preview = resolvePreviewImage(previewCandidates);
     final imageBytes = _ensurePngBytes(preview.bytes);
     final encoded = base64Encode(utf8.encode(cardJson));
     return _embedPngTextChunk(imageBytes, 'chara', encoded);
@@ -183,12 +217,12 @@ class CardExportService {
   /// Packages [cardJson] plus the resolved preview image into a CharX zip.
   Future<Uint8List> exportCardCharX(
     String cardJson,
-    List<String?> previewCandidatePaths,
+    List<Uint8List?> previewCandidates,
   ) async {
     final archive = Archive();
     final jsonBytes = utf8.encode(cardJson);
     archive.addFile(ArchiveFile('card.json', jsonBytes.length, jsonBytes));
-    final preview = await resolvePreviewImage(previewCandidatePaths);
+    final preview = resolvePreviewImage(previewCandidates);
     archive.addFile(
       ArchiveFile(
         'avatar${preview.extension}',
@@ -199,10 +233,10 @@ class CardExportService {
     return Uint8List.fromList(ZipEncoder().encode(archive));
   }
 
-  // .starry is a self-contained exchange package. Every referenced asset must
-  // have a readable local payload before export can succeed.
+  // .starry is a self-contained exchange package: every referenced payload has to
+  // be present in the archive, so the caller must arrive holding the bytes.
   Future<Uint8List> exportStarryPackage(StarryPackageExportInput input) async {
-    final preflight = await preflightStarryPackage(input.assets);
+    final preflight = preflightStarryPackage(input.media);
     if (!preflight.canExport) {
       throw StarryExportPreflightException(preflight.issues);
     }
@@ -228,8 +262,8 @@ class CardExportService {
             .toList(growable: false),
       },
       'assets': <String, dynamic>{
-        'asset_ids': input.assets
-            .map((item) => item.id)
+        'asset_ids': input.media
+            .map((item) => item.contentHash)
             .toList(growable: false),
         'asset_blob_paths': assetBlobPaths,
       },
@@ -262,13 +296,13 @@ class CardExportService {
         worldbook.toJson(),
       );
     }
-    for (final asset in input.assets) {
+    for (final media in input.media) {
       _addJsonFile(
         archive,
-        '$kStarryAssetsPrefix${asset.id}.json',
-        asset.toJson(),
+        '$kStarryAssetsPrefix${media.contentHash}.json',
+        _mediaManifestJson(media),
       );
-      assetBlobPaths[asset.id] = await _addAssetPayloadFile(archive, asset);
+      assetBlobPaths[media.contentHash] = _addMediaPayloadFile(archive, media);
     }
     for (final mapping in input.live2dAliasMappings) {
       _addJsonFile(
@@ -295,43 +329,21 @@ class CardExportService {
     return Uint8List.fromList(ZipEncoder().encode(archive));
   }
 
-  Future<StarryExportPreflightResult> preflightStarryPackage(
-    List<AssetDescriptor> assets,
-  ) async {
+  /// Verifies every referenced payload actually carries bytes.
+  ///
+  /// Synchronous, and no longer touches the filesystem: the caller resolved the
+  /// media before constructing it, so the only thing left to check is whether any
+  /// of it came back empty.
+  StarryExportPreflightResult preflightStarryPackage(
+    List<StarryExportMedia> media,
+  ) {
     final issues = <StarryExportPreflightIssue>[];
-    for (final asset in assets) {
-      final localPath = asset.localPath?.trim() ?? '';
-      if (localPath.isEmpty) {
+    for (final item in media) {
+      if (item.bytes.isEmpty) {
         issues.add(
           StarryExportPreflightIssue(
-            assetId: asset.id,
-            assetKind: asset.kind,
-            code: StarryExportPreflightIssueCode.missingLocalPath,
-          ),
-        );
-        continue;
-      }
-      final file = File(localPath);
-      if (!await file.exists()) {
-        issues.add(
-          StarryExportPreflightIssue(
-            assetId: asset.id,
-            assetKind: asset.kind,
-            localPath: localPath,
-            code: StarryExportPreflightIssueCode.missingLocalFile,
-          ),
-        );
-        continue;
-      }
-      try {
-        await file.openRead(0, 1).drain<void>();
-      } on FileSystemException {
-        issues.add(
-          StarryExportPreflightIssue(
-            assetId: asset.id,
-            assetKind: asset.kind,
-            localPath: localPath,
-            code: StarryExportPreflightIssueCode.unreadableLocalFile,
+            contentHash: item.contentHash,
+            code: StarryExportPreflightIssueCode.unavailableContent,
           ),
         );
       }
@@ -339,19 +351,21 @@ class CardExportService {
     return StarryExportPreflightResult(issues: issues);
   }
 
-  /// Reads the first existing file among [candidatePaths] into a preview image,
-  /// falling back to a generated placeholder PNG when none is readable.
-  Future<ResolvedPreviewImage> resolvePreviewImage(
-    List<String?> candidatePaths,
-  ) async {
-    for (final candidate in candidatePaths) {
-      final path = candidate?.trim() ?? '';
-      if (path.isEmpty) continue;
-      final file = File(path);
-      if (await file.exists()) {
+  /// First decodable image among [candidates], or a generated placeholder.
+  ///
+  /// Bytes rather than paths, and therefore synchronous. A candidate that is not
+  /// a decodable image is skipped rather than accepted, so an unreadable cover
+  /// falls through to the next slot instead of producing a corrupt card preview.
+  ResolvedPreviewImage resolvePreviewImage(List<Uint8List?> candidates) {
+    for (final candidate in candidates) {
+      if (candidate == null || candidate.isEmpty) continue;
+      if (_looksLikePng(candidate)) {
+        return ResolvedPreviewImage(bytes: candidate, extension: '.png');
+      }
+      if (_tryDecodeImage(candidate) != null) {
         return ResolvedPreviewImage(
-          bytes: await file.readAsBytes(),
-          extension: _extensionFromPath(path),
+          bytes: candidate,
+          extension: _extensionFromImageBytes(candidate),
         );
       }
     }
@@ -361,13 +375,19 @@ class CardExportService {
     );
   }
 
-  List<String?> _characterPreviewCandidatePaths(CharacterDraft draft) {
-    return <String?>[
-      draft.avatarPath,
-      draft.coverPath,
-      draft.illustrationPath,
-      draft.backgroundPath,
-    ];
+  /// Decodes [bytes] as an image, treating a throw as "not an image".
+  ///
+  /// `img.decodeImage` does not confine itself to returning null on junk input:
+  /// its format probes read headers eagerly, so a few stray bytes surface as a
+  /// `RangeError` from the PSD probe rather than as a null result. Callers here
+  /// are asking a yes/no question about untrusted bytes, and an exception is one
+  /// of the ways the answer is "no".
+  img.Image? _tryDecodeImage(Uint8List bytes) {
+    try {
+      return img.decodeImage(bytes);
+    } on Object {
+      return null;
+    }
   }
 
   Map<String, dynamic> _embedCharacterBook(
@@ -391,64 +411,62 @@ class CardExportService {
     archive.addFile(ArchiveFile(path, bytes.length, bytes));
   }
 
-  Future<String> _addAssetPayloadFile(
-    Archive archive,
-    AssetDescriptor asset,
-  ) async {
-    final localPath = asset.localPath?.trim() ?? '';
-    if (localPath.isEmpty) {
-      throw StarryExportPreflightException(<StarryExportPreflightIssue>[
-        StarryExportPreflightIssue(
-          assetId: asset.id,
-          assetKind: asset.kind,
-          code: StarryExportPreflightIssueCode.missingLocalPath,
-        ),
-      ]);
-    }
-    final file = File(localPath);
-    if (!await file.exists()) {
-      throw StarryExportPreflightException(<StarryExportPreflightIssue>[
-        StarryExportPreflightIssue(
-          assetId: asset.id,
-          assetKind: asset.kind,
-          localPath: localPath,
-          code: StarryExportPreflightIssueCode.missingLocalFile,
-        ),
-      ]);
-    }
-    final fileName = _assetPayloadFileName(asset, file.path);
-    final archivePath = '$kStarryAssetBlobsPrefix${asset.id}/$fileName';
-    late final Uint8List bytes;
-    try {
-      bytes = await file.readAsBytes();
-    } on FileSystemException {
-      throw StarryExportPreflightException(<StarryExportPreflightIssue>[
-        StarryExportPreflightIssue(
-          assetId: asset.id,
-          assetKind: asset.kind,
-          localPath: localPath,
-          code: StarryExportPreflightIssueCode.unreadableLocalFile,
-        ),
-      ]);
-    }
-    archive.addFile(ArchiveFile(archivePath, bytes.length, bytes));
+  /// The per-media sidecar written next to its blob.
+  ///
+  /// Deliberately small. The old sidecar was a full `AssetDescriptor`, which
+  /// exported one installation's storage coordinates; what an importer needs is
+  /// the address to verify the bytes against and the type to interpret them.
+  Map<String, dynamic> _mediaManifestJson(StarryExportMedia media) {
+    return <String, dynamic>{
+      'content_hash': media.contentHash,
+      'media_type': media.mediaType,
+      'size': media.bytes.length,
+      if (media.originalFilename?.trim().isNotEmpty ?? false)
+        'original_filename': media.originalFilename!.trim(),
+    };
+  }
+
+  String _addMediaPayloadFile(Archive archive, StarryExportMedia media) {
+    final fileName = _mediaPayloadFileName(media);
+    final archivePath = '$kStarryAssetBlobsPrefix${media.contentHash}/$fileName';
+    archive.addFile(
+      ArchiveFile(archivePath, media.bytes.length, media.bytes),
+    );
     return archivePath;
   }
 
-  String _assetPayloadFileName(AssetDescriptor asset, String localPath) {
-    final candidate = (asset.originalFilename?.trim().isNotEmpty ?? false)
-        ? asset.originalFilename!.trim()
-        : p.basename(localPath);
+  String _mediaPayloadFileName(StarryExportMedia media) {
+    final candidate = media.originalFilename?.trim() ?? '';
     final safe = candidate
         .replaceAll('\\', '_')
         .replaceAll('/', '_')
         .replaceAll(':', '_');
-    return safe.isEmpty ? 'payload${_extensionFromPath(localPath)}' : safe;
+    if (safe.isNotEmpty) return safe;
+    return 'payload${_extensionForMediaType(media)}';
+  }
+
+  /// Extension for a payload with no filename of its own.
+  ///
+  /// Declared media type first, falling back to sniffing the bytes: the type is
+  /// what the producer recorded, and the bytes are what is actually there.
+  String _extensionForMediaType(StarryExportMedia media) {
+    switch (media.mediaType.trim().toLowerCase()) {
+      case 'image/png':
+        return '.png';
+      case 'image/jpeg':
+      case 'image/jpg':
+        return '.jpg';
+      case 'image/webp':
+        return '.webp';
+      case 'application/zip':
+        return '.zip';
+    }
+    return _extensionFromImageBytes(media.bytes);
   }
 
   Uint8List _ensurePngBytes(Uint8List bytes) {
     if (_looksLikePng(bytes)) return bytes;
-    final decoded = img.decodeImage(bytes);
+    final decoded = _tryDecodeImage(bytes);
     return decoded == null
         ? _createPlaceholderPng()
         : Uint8List.fromList(img.encodePng(decoded));
@@ -463,11 +481,33 @@ class CardExportService {
     return true;
   }
 
-  String _extensionFromPath(String path) {
-    final lower = path.toLowerCase();
-    if (lower.endsWith('.jpg')) return '.jpg';
-    if (lower.endsWith('.jpeg')) return '.jpeg';
-    if (lower.endsWith('.webp')) return '.webp';
+  /// Extension implied by the bytes themselves.
+  ///
+  /// Replaces the old `_extensionFromPath`: with no path to inspect, the magic
+  /// numbers are the only honest source, and they cannot disagree with the
+  /// content the way a filename extension can.
+  String _extensionFromImageBytes(Uint8List bytes) {
+    if (_looksLikePng(bytes)) return '.png';
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return '.jpg';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return '.webp';
+    }
+    if (bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B) {
+      return '.zip';
+    }
     return '.png';
   }
 

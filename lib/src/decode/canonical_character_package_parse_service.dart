@@ -19,8 +19,7 @@ class ParsedCanonicalCharacterPackage {
     required this.authorship,
     required this.worldbooks,
     required this.worldbookBindings,
-    required this.assets,
-    required this.packagedAssetPayloads,
+    required this.packagedMedia,
     required this.live2dAliasMappings,
     required this.live2dBindings,
     required this.layeredSpriteMappings,
@@ -56,8 +55,13 @@ class ParsedCanonicalCharacterPackage {
   /// silently drop its `character_book`.
   final List<CharacterWorldbookBinding> worldbookBindings;
 
-  final List<AssetDescriptor> assets;
-  final List<PackagedAssetPayload> packagedAssetPayloads;
+  /// Media physically present in the archive, addressed by content hash.
+  ///
+  /// Replaces the former `assets` + `packagedAssetPayloads` pair. Those were two
+  /// views of the same media -- a descriptor row and the bytes it pointed at --
+  /// which had to be cross-checked for agreement on every read. One list keyed by
+  /// the hash of the bytes cannot disagree with itself.
+  final List<PackagedMedia> packagedMedia;
   final List<Live2dAliasMapping> live2dAliasMappings;
   final List<Live2dBinding> live2dBindings;
   final List<LayeredSpriteMapping> layeredSpriteMappings;
@@ -224,8 +228,7 @@ class CanonicalCharacterPackageParseService {
       authorship: authorship,
       worldbooks: worldbooks,
       worldbookBindings: worldbookBindings,
-      assets: const <AssetDescriptor>[],
-      packagedAssetPayloads: const <PackagedAssetPayload>[],
+      packagedMedia: const <PackagedMedia>[],
       live2dAliasMappings: const <Live2dAliasMapping>[],
       live2dBindings: const <Live2dBinding>[],
       layeredSpriteMappings: const <LayeredSpriteMapping>[],
@@ -426,17 +429,7 @@ class CanonicalCharacterPackageParseService {
           ),
         )
         .toList(growable: false);
-    final assets = files.keys
-        .where(
-          (path) =>
-              path.startsWith(kStarryAssetsPrefix) && path.endsWith('.json'),
-        )
-        .map((path) => _assetFromJson(_readRequiredJson(files, path), now))
-        .toList(growable: false);
-    final packagedAssetPayloads = _readPackagedAssetPayloads(
-      files,
-      assets: assets,
-    );
+    final packagedMedia = _readPackagedMedia(files);
     final relations = relationList
         .map(
           (json) => CharacterPresetRelation(
@@ -475,13 +468,10 @@ class CanonicalCharacterPackageParseService {
       characterId: character.id,
       presetId: presetId,
     );
-    validateManifestAssets(
-      manifestAssetIds: _readStringList(manifestAssets['asset_ids']),
-      manifestAssetBlobPaths: _readStringMap(
-        manifestAssets['asset_blob_paths'],
-      ),
-      assets: assets,
-      packagedAssetPayloads: packagedAssetPayloads,
+    validateManifestMedia(
+      manifestContentHashes: _readStringList(manifestAssets['asset_ids']),
+      manifestBlobPaths: _readStringMap(manifestAssets['asset_blob_paths']),
+      packagedMedia: packagedMedia,
     );
     validateManifestMappingIds(
       label: 'live2d_alias_mapping_ids',
@@ -506,7 +496,7 @@ class CanonicalCharacterPackageParseService {
       relations: relations,
       worldbookBindings: worldbookBindings,
       worldbooks: worldbooks,
-      assets: assets,
+      packagedMedia: packagedMedia,
       live2dAliasMappings: live2dAliasMappings,
       live2dBindings: live2dBindings,
       layeredSpriteMappings: layeredSpriteMappings,
@@ -518,8 +508,7 @@ class CanonicalCharacterPackageParseService {
       authorship: authorship,
       worldbooks: worldbooks,
       worldbookBindings: worldbookBindings,
-      assets: assets,
-      packagedAssetPayloads: packagedAssetPayloads,
+      packagedMedia: packagedMedia,
       live2dAliasMappings: live2dAliasMappings,
       live2dBindings: live2dBindings,
       layeredSpriteMappings: layeredSpriteMappings,
@@ -537,7 +526,17 @@ class CanonicalCharacterPackageParseService {
       normalizedWorldbooksJson: worldbooks
           .map((item) => item.toJson())
           .toList(),
-      normalizedAssetsJson: assets.map((item) => item.toJson()).toList(),
+      normalizedAssetsJson: packagedMedia
+          .map(
+            (media) => <String, dynamic>{
+              'content_hash': media.contentHash,
+              'media_type': media.mediaType,
+              'size': media.bytes.length,
+              if (media.originalFilename != null)
+                'original_filename': media.originalFilename,
+            },
+          )
+          .toList(),
       normalizedMappingsJson: <String, dynamic>{
         'manifest': manifest,
         'relations': relationList,
@@ -699,84 +698,79 @@ class CanonicalCharacterPackageParseService {
     );
   }
 
-  AssetDescriptor _assetFromJson(Map<String, dynamic> json, DateTime now) {
-    return AssetDescriptor(
-      id: (json['id'] ?? _uuid.v4()).toString(),
-      ownerUserId: (json['owner_user_id'] ?? 'local').toString(),
-      sha256: (json['sha256'] ?? '').toString(),
-      mediaType: (json['media_type'] ?? '').toString(),
-      storageProvider: (json['storage_provider'] ?? '').toString(),
-      bucketName: (json['bucket_name'] ?? '').toString(),
-      objectKey: (json['object_key'] ?? '').toString(),
-      originalFilename: json['original_filename']?.toString(),
-      kind: (json['kind'] ?? '').toString(),
-      size: json['size'] as int? ?? 0,
-      pixelWidth: json['pixel_width'] as int?,
-      pixelHeight: json['pixel_height'] as int?,
-      durationMs: json['duration_ms'] as int?,
-      archiveFormat: json['archive_format']?.toString(),
-      annotations:
-          (json['annotations'] as Map?)?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
-      isSystem: json['is_system'] as bool? ?? false,
-      visibilityScope: (json['visibility_scope'] ?? 'private').toString(),
-      createdAt:
-          DateTime.tryParse((json['created_at'] ?? '').toString()) ?? now,
-      updatedAt:
-          DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? now,
-    );
-  }
-
-  List<PackagedAssetPayload> _readPackagedAssetPayloads(
-    Map<String, ArchiveFile> files, {
-    required List<AssetDescriptor> assets,
-  }) {
-    final payloadFilesByAssetId = <String, List<ArchiveFile>>{};
+  /// Reads `asset_blobs/<contentHash>/<file>` together with its
+  /// `assets/<contentHash>.json` sidecar.
+  ///
+  /// Both are keyed by the same hash, so a missing sidecar or a stray blob is a
+  /// structural error rather than something to reconcile: the archive would be
+  /// claiming media it does not carry, or carrying media it does not describe.
+  List<PackagedMedia> _readPackagedMedia(Map<String, ArchiveFile> files) {
+    final blobsByHash = <String, List<ArchiveFile>>{};
     for (final entry in files.entries) {
       final normalizedPath = entry.key.replaceAll('\\', '/');
       if (!normalizedPath.startsWith(kStarryAssetBlobsPrefix)) continue;
       final parts = p.posix.split(normalizedPath);
       if (parts.length < 3) continue;
-      final assetId = parts[1].trim();
-      if (assetId.isEmpty) continue;
-      payloadFilesByAssetId
-          .putIfAbsent(assetId, () => <ArchiveFile>[])
+      final contentHash = parts[1].trim();
+      if (contentHash.isEmpty) continue;
+      blobsByHash
+          .putIfAbsent(contentHash, () => <ArchiveFile>[])
           .add(entry.value);
     }
-    final assetIds = assets.map((item) => item.id).toSet();
-    final blobIds = payloadFilesByAssetId.keys.toSet();
-    if (assetIds.length != blobIds.length ||
-        assetIds.difference(blobIds).isNotEmpty ||
-        blobIds.difference(assetIds).isNotEmpty) {
+
+    final sidecarsByHash = <String, Map<String, dynamic>>{};
+    for (final path in files.keys) {
+      final normalizedPath = path.replaceAll('\\', '/');
+      if (!normalizedPath.startsWith(kStarryAssetsPrefix)) continue;
+      if (!normalizedPath.endsWith('.json')) continue;
+      final contentHash = p.posix
+          .basename(normalizedPath)
+          .replaceAll('.json', '')
+          .trim();
+      if (contentHash.isEmpty) continue;
+      sidecarsByHash[contentHash] = _readRequiredJson(files, path);
+    }
+
+    final blobHashes = blobsByHash.keys.toSet();
+    final sidecarHashes = sidecarsByHash.keys.toSet();
+    if (blobHashes.length != sidecarHashes.length ||
+        blobHashes.difference(sidecarHashes).isNotEmpty ||
+        sidecarHashes.difference(blobHashes).isNotEmpty) {
       throw const FormatException(
-        'Packaged asset blobs do not match packaged asset descriptors',
+        'Packaged asset blobs do not match packaged media descriptors',
       );
     }
 
-    return assets
-        .map((asset) {
-          final payloadFiles =
-              payloadFilesByAssetId[asset.id] ?? const <ArchiveFile>[];
-          if (payloadFiles.isEmpty) {
-            throw FormatException(
-              'Missing self-contained asset payload for asset: ${asset.id}',
-            );
-          }
-          if (payloadFiles.length > 1) {
-            throw FormatException(
-              'Multiple asset payloads found for asset: ${asset.id}',
-            );
-          }
-          final payloadFile = payloadFiles.single;
-          final payloadPath = payloadFile.name.replaceAll('\\', '/');
-          return PackagedAssetPayload(
-            assetId: asset.id,
-            archivePath: payloadPath,
-            fileName: p.posix.basename(payloadPath),
-            bytes: Uint8List.fromList(payloadFile.content as List<int>),
-          );
-        })
-        .toList(growable: false);
+    final ordered = blobHashes.toList()..sort();
+    return ordered.map((contentHash) {
+      final blobFiles = blobsByHash[contentHash]!;
+      if (blobFiles.length > 1) {
+        throw FormatException(
+          'Multiple asset payloads found for media: $contentHash',
+        );
+      }
+      final blobFile = blobFiles.single;
+      final blobPath = blobFile.name.replaceAll('\\', '/');
+      final sidecar = sidecarsByHash[contentHash]!;
+      final declaredHash = (sidecar['content_hash'] ?? '').toString().trim();
+      if (declaredHash.isNotEmpty && declaredHash != contentHash) {
+        throw FormatException(
+          'Media sidecar content_hash does not match its blob directory: '
+          '$contentHash',
+        );
+      }
+      final originalFilename = sidecar['original_filename']?.toString().trim();
+      return PackagedMedia(
+        contentHash: contentHash,
+        mediaType: (sidecar['media_type'] ?? '').toString(),
+        archivePath: blobPath,
+        fileName: p.posix.basename(blobPath),
+        bytes: Uint8List.fromList(blobFile.content as List<int>),
+        originalFilename: (originalFilename?.isEmpty ?? true)
+            ? null
+            : originalFilename,
+      );
+    }).toList(growable: false);
   }
 
   Live2dAliasMapping _live2dAliasMappingFromJson(

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 
@@ -12,8 +13,14 @@ import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 /// Manifest `package_type` discriminator for a self-contained character package.
 const String kStarryCharacterPackageType = 'starry_character';
 
-/// Manifest `package_version` for the v1 self-contained layout.
-const int kStarryCharacterPackageVersion = 1;
+/// Manifest `package_version` for the content-addressed self-contained layout.
+///
+/// Bumped from 1 when media stopped being described by an `AssetDescriptor` (a
+/// row from one installation's storage table, complete with local paths and
+/// bucket names) and became addressed by the hash of its own bytes. No
+/// compatibility path exists for version 1 because no `.starry` file was ever
+/// distributed.
+const int kStarryCharacterPackageVersion = 2;
 
 // Archive member paths / prefixes (POSIX-normalized, forward slashes).
 const String kStarryManifestPath = 'manifest.json';
@@ -38,23 +45,32 @@ const String kStarryLive2dBindingsPrefix = 'mappings/live2d_bindings/';
 const String kStarryLayeredSpriteMappingsPrefix =
     'mappings/layered_sprite_mappings/';
 
-/// A single asset blob physically packaged inside a `.starry` archive.
+/// A single media blob physically packaged inside a `.starry` archive.
 ///
 /// Shared contract type: the decoder produces these when reading
-/// `asset_blobs/<assetId>/...`, the schema validator cross-checks them against
-/// the manifest, and the encoder writes them back out.
-class PackagedAssetPayload {
-  const PackagedAssetPayload({
-    required this.assetId,
+/// `asset_blobs/<contentHash>/...`, the schema validator cross-checks them
+/// against the manifest, and the encoder writes them back out.
+///
+/// Keyed by content hash rather than by an asset row id. The id was local to
+/// whichever installation exported the package, so it could not survive the trip
+/// -- while the hash is derived from the bytes and therefore means the same thing
+/// on both sides, and doubles as the integrity check.
+class PackagedMedia {
+  const PackagedMedia({
+    required this.contentHash,
+    required this.mediaType,
     required this.archivePath,
     required this.fileName,
     required this.bytes,
+    this.originalFilename,
   });
 
-  final String assetId;
+  final String contentHash;
+  final String mediaType;
   final String archivePath;
   final String fileName;
   final Uint8List bytes;
+  final String? originalFilename;
 }
 
 /// Asserts the manifest's declared id set for a mapping category matches the
@@ -92,49 +108,50 @@ void validateManifestCharacterIds({
   }
 }
 
-/// Asserts the manifest asset section matches the packaged asset descriptors
-/// and blob payloads exactly.
-void validateManifestAssets({
-  required Iterable<String> manifestAssetIds,
-  required Map<String, String> manifestAssetBlobPaths,
-  required List<AssetDescriptor> assets,
-  required List<PackagedAssetPayload> packagedAssetPayloads,
+/// Asserts the manifest media section matches the packaged blobs exactly, and
+/// that every blob's bytes hash to the address it was filed under.
+void validateManifestMedia({
+  required Iterable<String> manifestContentHashes,
+  required Map<String, String> manifestBlobPaths,
+  required List<PackagedMedia> packagedMedia,
 }) {
-  if (manifestAssetIds.isEmpty && assets.isNotEmpty) {
+  if (manifestContentHashes.isEmpty && packagedMedia.isNotEmpty) {
     throw const FormatException(
       'Self-contained .starry package is missing manifest assets section',
     );
   }
-  final assetIds = assets.map((item) => item.id).toSet();
-  final manifestAssetIdSet = manifestAssetIds.toSet();
-  final payloadIds = packagedAssetPayloads.map((item) => item.assetId).toSet();
-  if (assetIds.length != manifestAssetIdSet.length ||
-      assetIds.difference(manifestAssetIdSet).isNotEmpty ||
-      manifestAssetIdSet.difference(assetIds).isNotEmpty) {
+  final manifestSet = manifestContentHashes.toSet();
+  final packagedSet = packagedMedia.map((item) => item.contentHash).toSet();
+  if (manifestSet.length != packagedSet.length ||
+      manifestSet.difference(packagedSet).isNotEmpty ||
+      packagedSet.difference(manifestSet).isNotEmpty) {
     throw const FormatException(
-      'Manifest asset_ids do not match packaged assets',
-    );
-  }
-  if (assetIds.length != payloadIds.length ||
-      assetIds.difference(payloadIds).isNotEmpty ||
-      payloadIds.difference(assetIds).isNotEmpty) {
-    throw const FormatException(
-      'Packaged asset payload set does not match packaged asset descriptors',
+      'Manifest asset_ids do not match packaged media',
     );
   }
   final actualBlobPathMap = <String, String>{
-    for (final payload in packagedAssetPayloads)
-      payload.assetId: payload.archivePath,
+    for (final media in packagedMedia) media.contentHash: media.archivePath,
   };
-  if (actualBlobPathMap.length != manifestAssetBlobPaths.length) {
+  if (actualBlobPathMap.length != manifestBlobPaths.length) {
     throw const FormatException(
-      'Manifest asset_blob_paths do not match packaged asset payloads',
+      'Manifest asset_blob_paths do not match packaged media',
     );
   }
-  for (final entry in manifestAssetBlobPaths.entries) {
+  for (final entry in manifestBlobPaths.entries) {
     if (actualBlobPathMap[entry.key] != entry.value) {
       throw const FormatException(
-        'Manifest asset_blob_paths do not match packaged asset payloads',
+        'Manifest asset_blob_paths do not match packaged media',
+      );
+    }
+  }
+  // The address is derived from the bytes, so it can be checked rather than
+  // trusted. A descriptor's `sha256` field was only ever a claim.
+  for (final media in packagedMedia) {
+    final actual = sha256.convert(media.bytes).toString();
+    if (actual != media.contentHash) {
+      throw FormatException(
+        'Packaged media bytes do not hash to their address: '
+        '${media.contentHash}',
       );
     }
   }
@@ -148,7 +165,7 @@ void validateStarryPackageGraph({
   required List<CharacterPresetRelation> relations,
   required List<CharacterWorldbookBinding> worldbookBindings,
   required List<Worldbook> worldbooks,
-  required List<AssetDescriptor> assets,
+  required List<PackagedMedia> packagedMedia,
   required List<Live2dAliasMapping> live2dAliasMappings,
   required List<Live2dBinding> live2dBindings,
   required List<LayeredSpriteMapping> layeredSpriteMappings,
@@ -162,7 +179,7 @@ void validateStarryPackageGraph({
     'layered_sprite_mapping',
   };
   final worldbookIds = worldbooks.map((item) => item.id).toSet();
-  final assetIds = assets.map((item) => item.id).toSet();
+  final assetIds = packagedMedia.map((item) => item.contentHash).toSet();
   final live2dAliasMappingIds = live2dAliasMappings
       .map((item) => item.id)
       .toSet();

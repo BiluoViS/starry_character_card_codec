@@ -6,6 +6,7 @@
 // project can be rewired onto the codec in Stage 5 with zero drift.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
@@ -124,11 +125,10 @@ void main() {
       expect(decoded, equals(book.toCanonicalJson()));
     });
 
-    test('resolvePreviewImage falls back to placeholder png', () async {
-      final resolved = await service.resolvePreviewImage(const <String?>[
+    test('resolvePreviewImage falls back to placeholder png', () {
+      final resolved = service.resolvePreviewImage(const <Uint8List?>[
         null,
-        '',
-        '/no/such/file.png',
+        null,
       ]);
       expect(resolved.extension, '.png');
       expect(
@@ -146,33 +146,45 @@ void main() {
       );
     });
 
-    test('preflightStarryPackage flags missing local payloads', () async {
-      final asset = AssetDescriptor(
-        id: 'asset-e',
-        ownerUserId: 'owner-e',
-        sha256: 'deadbeef',
-        mediaType: 'image/png',
-        storageProvider: 'local',
-        bucketName: 'bucket',
-        objectKey: 'assets/asset-e.png',
-        kind: 'cover',
-        size: 0,
-        annotations: const <String, dynamic>{},
-        isSystem: false,
-        visibilityScope: 'private',
-        createdAt: DateTime.utc(2026),
-        updatedAt: DateTime.utc(2026),
-        localPath: '/no/such/payload.png',
-      );
-      final result = await service.preflightStarryPackage(<AssetDescriptor>[
-        asset,
+    // Bytes that are not a decodable image are skipped rather than accepted, so a
+    // damaged cover falls through to the next candidate instead of producing a
+    // card whose preview cannot be rendered.
+    test('resolvePreviewImage skips undecodable candidates', () {
+      final placeholder = service.resolvePreviewImage(const <Uint8List?>[]);
+      final resolved = service.resolvePreviewImage(<Uint8List?>[
+        Uint8List.fromList(<int>[1, 2, 3]),
+        Uint8List(0),
+        placeholder.bytes,
+      ]);
+      expect(resolved.bytes, orderedEquals(placeholder.bytes));
+    });
+
+    test('preflightStarryPackage flags media with no bytes', () {
+      final result = service.preflightStarryPackage(<StarryExportMedia>[
+        StarryExportMedia(
+          contentHash: 'a' * 64,
+          mediaType: 'image/png',
+          bytes: Uint8List(0),
+        ),
       ]);
       expect(result.canExport, isFalse);
-      expect(result.issues.single.assetId, 'asset-e');
+      expect(result.issues.single.contentHash, 'a' * 64);
       expect(
         result.issues.single.code,
-        StarryExportPreflightIssueCode.missingLocalFile,
+        StarryExportPreflightIssueCode.unavailableContent,
       );
+    });
+
+    test('preflightStarryPackage passes media that carries bytes', () {
+      final result = service.preflightStarryPackage(<StarryExportMedia>[
+        StarryExportMedia(
+          contentHash: 'b' * 64,
+          mediaType: 'image/png',
+          bytes: Uint8List.fromList(<int>[1, 2, 3]),
+        ),
+      ]);
+      expect(result.canExport, isTrue);
+      expect(result.issues, isEmpty);
     });
   });
 
@@ -195,7 +207,7 @@ void main() {
           relations: const <CharacterPresetRelation>[],
           worldbookBindings: bindings,
           worldbooks: worldbooks,
-          assets: const <AssetDescriptor>[],
+          media: const <StarryExportMedia>[],
           live2dAliasMappings: const <Live2dAliasMapping>[],
           live2dBindings: const <Live2dBinding>[],
           layeredSpriteMappings: const <LayeredSpriteMapping>[],
