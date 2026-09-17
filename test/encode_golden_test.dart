@@ -246,6 +246,39 @@ void main() {
     // The distinction is the whole point: if both kinds decoded the same way,
     // re-exporting a character would either lose its own book or pack in every
     // book the owner merely linked.
+    // Guards the blast radius of the embedded-character_book dialect fix.
+    // That fix translates SillyTavern dialect on the *card* import path only.
+    // .starry worldbook members are canonical -- this codec wrote them -- and
+    // translating them would be actively wrong, because
+    // 	ranslateWorldBookEntryDialect reads order as ST injection priority and
+    // re-maps it onto insertion_order negated. So a positive insertion_order
+    // that survives a round trip unchanged is the assertion that the fix did not
+    // leak onto this path.
+    test('canonical insertion_order is not re-mapped on the package path', () async {
+      final entry = _packageEntry(
+        worldbookId: 'wb-canonical',
+        insertionOrder: 25,
+      );
+      final book = _packageWorldbook(
+        'wb-canonical',
+        entries: <WorldbookEntry>[entry],
+      );
+      final parsed = await roundTrip(<CharacterWorldbookBinding>[
+        _binding(
+          id: 'bind-canonical',
+          worldbookId: book.id,
+          referenceType: WorldbookBindingReferenceType.embedded,
+        ),
+      ], <Worldbook>[book]);
+
+      final decoded = parsed.worldbooks.single.entries.single;
+      expect(decoded.insertionOrder, 25);
+      // The dialect translator would also have consumed order and rewritten
+      // the key lists; confirm they arrived verbatim.
+      expect(decoded.keys, <String>['canon']);
+      expect(decoded.enabled, isTrue);
+    });
+
     test('embedded and reference bindings stay distinguishable', () async {
       final own = _packageWorldbook('wb-own');
       final linked = _packageWorldbook('wb-linked');
@@ -339,7 +372,10 @@ CharacterPreset _packagePreset() {
   );
 }
 
-Worldbook _packageWorldbook(String id) {
+Worldbook _packageWorldbook(
+  String id, {
+  List<WorldbookEntry> entries = const <WorldbookEntry>[],
+}) {
   final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
   return Worldbook(
     id: id,
@@ -358,7 +394,57 @@ Worldbook _packageWorldbook(String id) {
     visibilityScope: 'private',
     createdAt: ts,
     updatedAt: ts,
-    entries: const <WorldbookEntry>[],
+    entries: entries,
+  );
+}
+
+WorldbookEntry _packageEntry({
+  required String worldbookId,
+  required int insertionOrder,
+}) {
+  final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
+  return WorldbookEntry(
+    id: '$worldbookId:1',
+    worldbookId: worldbookId,
+    entryUid: '1',
+    comment: 'canonical entry',
+    content: 'canonical body',
+    keys: const <String>['canon'],
+    secondaryKeys: const <String>[],
+    enabled: true,
+    position: 'before_char',
+    role: 0,
+    entryOrder: 0,
+    depth: 0,
+    probability: 100,
+    useProbability: true,
+    sticky: 0,
+    cooldown: 0,
+    delay: 0,
+    selectiveLogic: 0,
+    caseSensitive: false,
+    matchWholeWords: false,
+    constant: false,
+    selective: false,
+    groupName: '',
+    groupWeight: 0,
+    groupOverride: 0,
+    useGroup: false,
+    useGroupScoring: false,
+    preventRecursion: false,
+    excludeRecursion: false,
+    delayUntilRecursion: false,
+    automationId: '',
+    addMemo: false,
+    characterFilter: const <String, dynamic>{},
+    entryScanDepth: null,
+    insertionOrder: insertionOrder,
+    vectorizedValue: null,
+    displayIndex: 0,
+    isFavorite: false,
+    extensions: const <String, dynamic>{},
+    createdAt: ts,
+    updatedAt: ts,
   );
 }
 

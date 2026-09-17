@@ -323,6 +323,124 @@ void main() {
     });
   });
 
+  // Regression: the embedded-character_book path used to skip dialect
+  // translation entirely. _worldbookFromJson reads canonical snake_case, so a
+  // SillyTavern card's camelCase entry keys were dropped and replaced by
+  // defaults -- the entry imported, minus its activation rules, with no error.
+  // The standalone "import a worldbook" path (CardParseService) always
+  // translated, so the same file behaved differently depending on which entry
+  // point the user picked.
+  group('Block E decode golden - embedded character_book dialect', () {
+    test('camelCase entry keys survive the character-import path', () async {
+      final dir = await Directory.systemTemp.createTemp('be_dialect_emb_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final path = '${dir.path}/dialect.json';
+      await File(path).writeAsString(
+        jsonEncode(<String, dynamic>{
+          'spec': 'chara_card_v2',
+          'spec_version': '2.0',
+          'data': <String, dynamic>{
+            'name': 'Dialect',
+            'character_book': <String, dynamic>{
+              'name': 'ST Lore',
+              // SillyTavern object-map form, keyed by stringified uid.
+              'entries': <String, dynamic>{
+                '4': <String, dynamic>{
+                  'uid': 4,
+                  'content': 'lore body',
+                  // Dialect spellings of the key lists.
+                  'key': <String>['alpha'],
+                  'keysecondary': <String>['beta'],
+                  // camelCase flags that the canonical reader cannot see.
+                  'selectiveLogic': 2,
+                  'useProbability': false,
+                  'caseSensitive': true,
+                  'matchWholeWords': true,
+                  'preventRecursion': true,
+                  'excludeRecursion': true,
+                  'automationId': 'auto-7',
+                  'addMemo': true,
+                  'scanDepth': 11,
+                  'groupWeight': 6,
+                  'groupOverride': 1,
+                  'useGroup': true,
+                  'useGroupScoring': true,
+                  // disable is the inverse of canonical enabled.
+                  'disable': true,
+                },
+              },
+            },
+          },
+        }),
+      );
+
+      final parsed = await CanonicalCharacterPackageParseService(
+        uuid: _seededUuid(931),
+        clock: _frozenClock,
+      ).parse(path);
+
+      expect(parsed.worldbooks, hasLength(1));
+      final entry = parsed.worldbooks.single.entries.single;
+
+      expect(entry.entryUid, '4');
+      expect(entry.keys, <String>['alpha']);
+      expect(entry.secondaryKeys, <String>['beta']);
+      expect(entry.selectiveLogic, 2);
+      expect(entry.useProbability, isFalse);
+      expect(entry.caseSensitive, isTrue);
+      expect(entry.matchWholeWords, isTrue);
+      expect(entry.preventRecursion, isTrue);
+      expect(entry.excludeRecursion, isTrue);
+      expect(entry.automationId, 'auto-7');
+      expect(entry.addMemo, isTrue);
+      expect(entry.entryScanDepth, 11);
+      expect(entry.groupWeight, 6);
+      expect(entry.groupOverride, 1);
+      expect(entry.useGroup, isTrue);
+      expect(entry.useGroupScoring, isTrue);
+      // disable: true must land as enabled == false, not as the default true.
+      expect(entry.enabled, isFalse);
+    });
+
+    test('SillyTavern order becomes negated insertion_order', () async {
+      final dir = await Directory.systemTemp.createTemp('be_dialect_order_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final path = '${dir.path}/order.json';
+      await File(path).writeAsString(
+        jsonEncode(<String, dynamic>{
+          'spec': 'chara_card_v2',
+          'spec_version': '2.0',
+          'data': <String, dynamic>{
+            'name': 'Ordered',
+            'character_book': <String, dynamic>{
+              'name': 'Ordered Lore',
+              'entries': <String, dynamic>{
+                '1': <String, dynamic>{
+                  'uid': 1,
+                  'content': 'a',
+                  // ST order is injection priority sorted DESCENDING; canonical
+                  // insertion_order is compared ASCENDING, so it lands negated.
+                  'order': 25,
+                },
+              },
+            },
+          },
+        }),
+      );
+
+      final parsed = await CanonicalCharacterPackageParseService(
+        uuid: _seededUuid(932),
+        clock: _frozenClock,
+      ).parse(path);
+
+      expect(parsed.worldbooks.single.entries.single.insertionOrder, -25);
+    });
+  });
+
   group('Block E decode golden - CardParseService', () {
     test(
       'parseCharacterFile (JSON): canonical spec + draft + embedded book',

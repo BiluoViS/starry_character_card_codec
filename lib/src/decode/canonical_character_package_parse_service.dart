@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import '../schema/starry_package_schema.dart';
 import 'decode_utils.dart';
+import 'sillytavern_worldbook_dialect.dart';
 
 class ParsedCanonicalCharacterPackage {
   const ParsedCanonicalCharacterPackage({
@@ -160,7 +161,7 @@ class CanonicalCharacterPackageParseService {
         ? const <Worldbook>[]
         : <Worldbook>[
             _worldbookFromJson(
-              embeddedWorldbookJson,
+              _translateEmbeddedWorldbookDialect(embeddedWorldbookJson),
               id: _uuid.v4(),
               ownerUserId: 'local',
               now: now,
@@ -599,6 +600,49 @@ class CanonicalCharacterPackageParseService {
     };
   }
 
+  /// Brings an embedded `character_book` into canonical shape before
+  /// [_worldbookFromJson] reads it.
+  ///
+  /// Only the character-card path needs this. A card that arrives as PNG, CharX
+  /// or bare JSON is a foreign document: its `entries` may be an object map
+  /// keyed by uid, and its entry keys may be camelCase (`selectiveLogic`,
+  /// `useProbability`, `preventRecursion`, ...). [_worldbookFromJson] reads
+  /// canonical snake_case only, so without this step every dialect-only key was
+  /// dropped and silently replaced by its default -- the entry still imported,
+  /// just stripped of its activation rules.
+  ///
+  /// When `entries` arrived in SillyTavern's object-map form the same gap was
+  /// not silent at all: [_worldbookFromJson] casts `entries` to a list, so the
+  /// import failed outright with a cast error. Normalizing here covers both
+  /// shapes.
+  ///
+  /// Deliberately NOT applied to the `.starry` package path, whose world-book
+  /// files this codec wrote itself and are canonical already. That is not merely
+  /// redundant there but wrong: [translateWorldBookEntryDialect] treats `order`
+  /// as SillyTavern injection priority and re-maps it onto `insertion_order`
+  /// negated, so running it over canonical input would invert an ordering that
+  /// was correct.
+  ///
+  /// Translation diagnostics are dropped rather than surfaced:
+  /// [ParsedCanonicalCharacterPackage] has no warnings channel, and widening a
+  /// public type is out of scope for a correctness fix.
+  Map<String, dynamic> _translateEmbeddedWorldbookDialect(
+    Map<String, dynamic> json,
+  ) {
+    final rawEntries = json['entries'];
+    final normalized = normalizeWorldBookEntries(rawEntries);
+    return <String, dynamic>{
+      ...json,
+      'entries': normalized.entries
+          .map(
+            (entry) => translateWorldBookEntryDialect(
+              entry,
+              sourceEntriesWereMap: rawEntries is Map,
+            ),
+          )
+          .toList(growable: false),
+    };
+  }
   Worldbook _worldbookFromJson(
     Map<String, dynamic> json, {
     required String id,
