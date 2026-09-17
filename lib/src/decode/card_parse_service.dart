@@ -212,28 +212,13 @@ class CardParseService {
         ? (json['data'] as Map<String, dynamic>)
         : json;
 
-    data['name'] =
-        _pickString(source, ['name', 'char_name']) ??
-        _pickString(json, ['name', 'char_name']) ??
-        '';
+    data['name'] = _pickAliased(source, json, 'name') ?? '';
     data['nickname'] = _pickString(source, ['nickname']) ?? '';
-    data['description'] =
-        _pickString(source, ['description', 'char_persona']) ??
-        _pickString(json, ['description', 'char_persona']) ??
-        '';
+    data['description'] = _pickAliased(source, json, 'description') ?? '';
     data['personality'] = _pickString(source, ['personality']) ?? '';
-    data['scenario'] =
-        _pickString(source, ['scenario', 'world_scenario']) ??
-        _pickString(json, ['scenario', 'world_scenario']) ??
-        '';
-    data['first_mes'] =
-        _pickString(source, ['first_mes', 'char_greeting']) ??
-        _pickString(json, ['first_mes', 'char_greeting']) ??
-        '';
-    data['mes_example'] =
-        _pickString(source, ['mes_example', 'example_dialogue']) ??
-        _pickString(json, ['mes_example', 'example_dialogue']) ??
-        '';
+    data['scenario'] = _pickAliased(source, json, 'scenario') ?? '';
+    data['first_mes'] = _pickAliased(source, json, 'first_mes') ?? '';
+    data['mes_example'] = _pickAliased(source, json, 'mes_example') ?? '';
     data['alternate_greetings'] =
         _pickList(source['alternate_greetings']) ?? const <String>[];
     data['system_prompt'] = _pickString(source, ['system_prompt']) ?? '';
@@ -347,6 +332,24 @@ class CardParseService {
       createdAt: now,
       modifiedAt: now,
     );
+  }
+
+  /// Reads a canonical field, accepting its legacy V1 spelling as a fallback.
+  ///
+  /// Checks `data` first and then the top-level object, because a V1 file keeps
+  /// these fields outside `data` entirely. The alias vocabulary comes from
+  /// [kV1CharacterFieldAliases] so this parser and the canonical package parser
+  /// cannot drift apart on which spellings they accept.
+  String? _pickAliased(
+    Map<String, dynamic> source,
+    Map<String, dynamic> root,
+    String canonicalKey,
+  ) {
+    final alias = kV1CharacterFieldAliases[canonicalKey];
+    final keys = alias == null
+        ? <String>[canonicalKey]
+        : <String>[canonicalKey, alias];
+    return _pickString(source, keys) ?? _pickString(root, keys);
   }
 
   String? _pickString(Map<String, dynamic> json, List<String> keys) {

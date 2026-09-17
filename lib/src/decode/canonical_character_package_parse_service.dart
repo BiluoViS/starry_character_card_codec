@@ -564,20 +564,15 @@ class CanonicalCharacterPackageParseService {
     final extensions =
         mapOrNull(source['extensions']) ?? const <String, dynamic>{};
     return <String, dynamic>{
-      'name': (source['name'] ?? source['char_name'] ?? '').toString(),
+      'name': _aliased(source, 'name'),
       'nickname': (source['nickname'] ?? '').toString(),
-      'description': (source['description'] ?? source['char_persona'] ?? '')
-          .toString(),
+      'description': _aliased(source, 'description'),
       'personality': (source['personality'] ?? '').toString(),
-      'scenario': (source['scenario'] ?? source['world_scenario'] ?? '')
-          .toString(),
-      'first_message': (source['first_mes'] ?? source['char_greeting'] ?? '')
-          .toString(),
+      'scenario': _aliased(source, 'scenario'),
+      'first_message': _aliased(source, 'first_mes'),
       'alternate_greetings':
           (source['alternate_greetings'] as List<dynamic>? ?? const []),
-      'example_messages':
-          (source['mes_example'] ?? source['example_dialogue'] ?? '')
-              .toString(),
+      'example_messages': _aliased(source, 'mes_example'),
       'system_prompt': (source['system_prompt'] ?? '').toString(),
       'post_history_instructions': (source['post_history_instructions'] ?? '')
           .toString(),
@@ -589,6 +584,19 @@ class CanonicalCharacterPackageParseService {
       if (mapOrNull(source['character_book']) != null)
         'character_book': mapOrNull(source['character_book']),
     };
+  }
+
+  /// Reads a canonical field from `data`, accepting its legacy V1 spelling.
+  ///
+  /// Unlike the card parser this deliberately does NOT fall back to the
+  /// top-level object: a `.starry` package and a v2/v3 card both carry these
+  /// fields under `data`, and widening the search here would let a stray
+  /// top-level key outrank the real one. The alias vocabulary is shared via
+  /// [kV1CharacterFieldAliases] so both parsers accept the same spellings.
+  String _aliased(Map<String, dynamic> source, String canonicalKey) {
+    final alias = kV1CharacterFieldAliases[canonicalKey];
+    final value = source[canonicalKey] ?? (alias == null ? null : source[alias]);
+    return (value ?? '').toString();
   }
 
   Map<String, dynamic> _normalizeLegacyAuthorshipJson(

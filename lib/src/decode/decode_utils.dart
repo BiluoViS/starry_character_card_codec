@@ -105,3 +105,23 @@ String extensionFromFileName(String name) {
   if (lower.endsWith('.webp')) return '.webp';
   return '.png';
 }
+
+/// Legacy V1 character-card field aliases, mapped canonical -> V1 spelling.
+///
+/// Both decode services accept these, and each used to hard-code the same five
+/// pairs inline. Keeping one table means a new alias cannot be taught to one
+/// entry point and silently missed by the other, which would make the same
+/// file parse differently depending on how it was imported.
+///
+/// Consumers differ in shape on purpose and are NOT unified here: the card
+/// parser also falls back to the top-level object (V1 files keep these fields
+/// outside `data`) and writes V2 key names, while the canonical parser reads
+/// `data` only and renames to Starry's internal wording (`first_message`,
+/// `example_messages`). Only the alias vocabulary is shared.
+const Map<String, String> kV1CharacterFieldAliases = <String, String>{
+  'name': 'char_name',
+  'description': 'char_persona',
+  'scenario': 'world_scenario',
+  'first_mes': 'char_greeting',
+  'mes_example': 'example_dialogue',
+};

@@ -241,12 +241,6 @@ Map<String, dynamic> translateWorldBookEntryDialect(
   if (shadowedStOrder != null) {
     stExtra.putIfAbsent('order', () => shadowedStOrder);
   }
-  for (final key in _stExtraOnlyKeys) {
-    if (source.containsKey(key)) {
-      stExtra.putIfAbsent(key, () => source[key]);
-      entry.remove(key);
-    }
-  }
   if (stExtra.isNotEmpty) {
     extensions['st_extra'] = stExtra;
   }
@@ -278,6 +272,13 @@ const Map<String, String> _plainRenames = <String, String>{
 
 /// Keys `WorldInfoRuntimePolicy.fromEntryExtensions` reads from the `extensions`
 /// top level under their SillyTavern names.
+///
+/// `recursionLevel` is deliberately not here, and not parked under
+/// `st_extra` either: SillyTavern has no such field. It is the *name of the
+/// UI input* for the recursion level, whose value is written back onto
+/// `delayUntilRecursion` (see [_translateDelayUntilRecursion]). Stashing a
+/// level in `st_extra` would hide it from `fromEntryExtensions`, which
+/// reads only the four policy sub-maps.
 const List<String> _policyPassthroughKeys = <String>[
   'ignoreBudget',
   'outletName',
@@ -293,14 +294,6 @@ const Map<String, String> _scanSourceFields = <String, String>{
   'matchScenario': 'scenario',
   'matchCreatorNotes': 'creator_notes',
 };
-
-/// Dialect-only keys with no runtime consumer.
-///
-/// `recursionLevel` is deliberately absent: SillyTavern has no such field. It is
-/// the *name of the UI input* for the recursion level, whose value is written
-/// back onto `delayUntilRecursion`. Parking a level under `st_extra` would hide
-/// it from `fromEntryExtensions`, which reads only the four policy sub-maps.
-const List<String> _stExtraOnlyKeys = <String>[];
 
 /// Translates SillyTavern's `bool | number` delay flag into the canonical
 /// boolean gate plus an optional `activationPolicy.delayLevel`.
