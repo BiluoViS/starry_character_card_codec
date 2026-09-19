@@ -595,7 +595,8 @@ class CanonicalCharacterPackageParseService {
   /// [kV1CharacterFieldAliases] so both parsers accept the same spellings.
   String _aliased(Map<String, dynamic> source, String canonicalKey) {
     final alias = kV1CharacterFieldAliases[canonicalKey];
-    final value = source[canonicalKey] ?? (alias == null ? null : source[alias]);
+    final value =
+        source[canonicalKey] ?? (alias == null ? null : source[alias]);
     return (value ?? '').toString();
   }
 
@@ -651,6 +652,7 @@ class CanonicalCharacterPackageParseService {
           .toList(growable: false),
     };
   }
+
   Worldbook _worldbookFromJson(
     Map<String, dynamic> json, {
     required String id,
@@ -794,35 +796,41 @@ class CanonicalCharacterPackageParseService {
     }
 
     final ordered = blobHashes.toList()..sort();
-    return ordered.map((contentHash) {
-      final blobFiles = blobsByHash[contentHash]!;
-      if (blobFiles.length > 1) {
-        throw FormatException(
-          'Multiple asset payloads found for media: $contentHash',
-        );
-      }
-      final blobFile = blobFiles.single;
-      final blobPath = blobFile.name.replaceAll('\\', '/');
-      final sidecar = sidecarsByHash[contentHash]!;
-      final declaredHash = (sidecar['content_hash'] ?? '').toString().trim();
-      if (declaredHash.isNotEmpty && declaredHash != contentHash) {
-        throw FormatException(
-          'Media sidecar content_hash does not match its blob directory: '
-          '$contentHash',
-        );
-      }
-      final originalFilename = sidecar['original_filename']?.toString().trim();
-      return PackagedMedia(
-        contentHash: contentHash,
-        mediaType: (sidecar['media_type'] ?? '').toString(),
-        archivePath: blobPath,
-        fileName: p.posix.basename(blobPath),
-        bytes: Uint8List.fromList(blobFile.content as List<int>),
-        originalFilename: (originalFilename?.isEmpty ?? true)
-            ? null
-            : originalFilename,
-      );
-    }).toList(growable: false);
+    return ordered
+        .map((contentHash) {
+          final blobFiles = blobsByHash[contentHash]!;
+          if (blobFiles.length > 1) {
+            throw FormatException(
+              'Multiple asset payloads found for media: $contentHash',
+            );
+          }
+          final blobFile = blobFiles.single;
+          final blobPath = blobFile.name.replaceAll('\\', '/');
+          final sidecar = sidecarsByHash[contentHash]!;
+          final declaredHash = (sidecar['content_hash'] ?? '')
+              .toString()
+              .trim();
+          if (declaredHash.isNotEmpty && declaredHash != contentHash) {
+            throw FormatException(
+              'Media sidecar content_hash does not match its blob directory: '
+              '$contentHash',
+            );
+          }
+          final originalFilename = sidecar['original_filename']
+              ?.toString()
+              .trim();
+          return PackagedMedia(
+            contentHash: contentHash,
+            mediaType: (sidecar['media_type'] ?? '').toString(),
+            archivePath: blobPath,
+            fileName: p.posix.basename(blobPath),
+            bytes: Uint8List.fromList(blobFile.content as List<int>),
+            originalFilename: (originalFilename?.isEmpty ?? true)
+                ? null
+                : originalFilename,
+          );
+        })
+        .toList(growable: false);
   }
 
   Live2dAliasMapping _live2dAliasMappingFromJson(

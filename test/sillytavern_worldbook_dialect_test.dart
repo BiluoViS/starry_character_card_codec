@@ -818,27 +818,30 @@ void main() {
       ]);
     });
 
-    test('a symbolic uid is never overwritten by positional assignment', () async {
-      final entries = await _parseWorldBookJson(
-        jsonEncode(<String, dynamic>{
-          'name': 'mixed symbolic',
-          'entries': <Map<String, dynamic>>[
-            <String, dynamic>{
-              'uid': 'lore-intro',
-              'keys': <String>['a'],
-              'content': 'A',
-            },
-            <String, dynamic>{
-              'keys': <String>['b'],
-              'content': 'B',
-            },
-          ],
-        }),
-      );
+    test(
+      'a symbolic uid is never overwritten by positional assignment',
+      () async {
+        final entries = await _parseWorldBookJson(
+          jsonEncode(<String, dynamic>{
+            'name': 'mixed symbolic',
+            'entries': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'uid': 'lore-intro',
+                'keys': <String>['a'],
+                'content': 'A',
+              },
+              <String, dynamic>{
+                'keys': <String>['b'],
+                'content': 'B',
+              },
+            ],
+          }),
+        );
 
-      expect(entries.first.uid, 'lore-intro');
-      expect(entries.last.uid, '0', reason: 'assignment still starts at 0');
-    });
+        expect(entries.first.uid, 'lore-intro');
+        expect(entries.last.uid, '0', reason: 'assignment still starts at 0');
+      },
+    );
 
     group('delayUntilRecursion is bool | number in SillyTavern', () {
       test('a numeric level no longer fails the whole import', () async {

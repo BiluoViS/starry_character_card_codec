@@ -428,10 +428,9 @@ class CardExportService {
 
   String _addMediaPayloadFile(Archive archive, StarryExportMedia media) {
     final fileName = _mediaPayloadFileName(media);
-    final archivePath = '$kStarryAssetBlobsPrefix${media.contentHash}/$fileName';
-    archive.addFile(
-      ArchiveFile(archivePath, media.bytes.length, media.bytes),
-    );
+    final archivePath =
+        '$kStarryAssetBlobsPrefix${media.contentHash}/$fileName';
+    archive.addFile(ArchiveFile(archivePath, media.bytes.length, media.bytes));
     return archivePath;
   }
 

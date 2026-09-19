@@ -581,7 +581,10 @@ void main() {
       expect(parsed.canonicalJson['max_recursion_depth'], 7);
       expect(parsed.canonicalJson['allow_entry_cascade'], false);
       expect(parsed.canonicalJson['tags'], <String>['lore', 'cascade']);
-      expect(parsed.canonicalJson['creator_notes'], 'Mind the recursion depth.');
+      expect(
+        parsed.canonicalJson['creator_notes'],
+        'Mind the recursion depth.',
+      );
 
       final draft = parsed.draft;
       expect(draft.recursiveScanning, true);
@@ -655,9 +658,9 @@ void main() {
         // gap: the writer was already complete, only the reader was short, so
         // every book lost these four fields each time it made the trip.
         final rePath = '${dir.path}/book2.json';
-        await File(rePath).writeAsString(
-          jsonEncode(first.draft.toCanonicalJson()),
-        );
+        await File(
+          rePath,
+        ).writeAsString(jsonEncode(first.draft.toCanonicalJson()));
         final second = await service.parseWorldBookFile(rePath);
 
         expect(second.draft.scanDepth, first.draft.scanDepth);

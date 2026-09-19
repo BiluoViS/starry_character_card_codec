@@ -227,13 +227,16 @@ void main() {
 
     test('an embedded binding survives export and import', () async {
       final book = _packageWorldbook('wb-embedded');
-      final parsed = await roundTrip(<CharacterWorldbookBinding>[
-        _binding(
-          id: 'bind-1',
-          worldbookId: book.id,
-          referenceType: WorldbookBindingReferenceType.embedded,
-        ),
-      ], <Worldbook>[book]);
+      final parsed = await roundTrip(
+        <CharacterWorldbookBinding>[
+          _binding(
+            id: 'bind-1',
+            worldbookId: book.id,
+            referenceType: WorldbookBindingReferenceType.embedded,
+          ),
+        ],
+        <Worldbook>[book],
+      );
 
       expect(parsed.worldbookBindings, hasLength(1));
       expect(
@@ -254,46 +257,55 @@ void main() {
     // re-maps it onto insertion_order negated. So a positive insertion_order
     // that survives a round trip unchanged is the assertion that the fix did not
     // leak onto this path.
-    test('canonical insertion_order is not re-mapped on the package path', () async {
-      final entry = _packageEntry(
-        worldbookId: 'wb-canonical',
-        insertionOrder: 25,
-      );
-      final book = _packageWorldbook(
-        'wb-canonical',
-        entries: <WorldbookEntry>[entry],
-      );
-      final parsed = await roundTrip(<CharacterWorldbookBinding>[
-        _binding(
-          id: 'bind-canonical',
-          worldbookId: book.id,
-          referenceType: WorldbookBindingReferenceType.embedded,
-        ),
-      ], <Worldbook>[book]);
+    test(
+      'canonical insertion_order is not re-mapped on the package path',
+      () async {
+        final entry = _packageEntry(
+          worldbookId: 'wb-canonical',
+          insertionOrder: 25,
+        );
+        final book = _packageWorldbook(
+          'wb-canonical',
+          entries: <WorldbookEntry>[entry],
+        );
+        final parsed = await roundTrip(
+          <CharacterWorldbookBinding>[
+            _binding(
+              id: 'bind-canonical',
+              worldbookId: book.id,
+              referenceType: WorldbookBindingReferenceType.embedded,
+            ),
+          ],
+          <Worldbook>[book],
+        );
 
-      final decoded = parsed.worldbooks.single.entries.single;
-      expect(decoded.insertionOrder, 25);
-      // The dialect translator would also have consumed order and rewritten
-      // the key lists; confirm they arrived verbatim.
-      expect(decoded.keys, <String>['canon']);
-      expect(decoded.enabled, isTrue);
-    });
+        final decoded = parsed.worldbooks.single.entries.single;
+        expect(decoded.insertionOrder, 25);
+        // The dialect translator would also have consumed order and rewritten
+        // the key lists; confirm they arrived verbatim.
+        expect(decoded.keys, <String>['canon']);
+        expect(decoded.enabled, isTrue);
+      },
+    );
 
     test('embedded and reference bindings stay distinguishable', () async {
       final own = _packageWorldbook('wb-own');
       final linked = _packageWorldbook('wb-linked');
-      final parsed = await roundTrip(<CharacterWorldbookBinding>[
-        _binding(
-          id: 'bind-own',
-          worldbookId: own.id,
-          referenceType: WorldbookBindingReferenceType.embedded,
-        ),
-        _binding(
-          id: 'bind-linked',
-          worldbookId: linked.id,
-          referenceType: WorldbookBindingReferenceType.reference,
-        ),
-      ], <Worldbook>[own, linked]);
+      final parsed = await roundTrip(
+        <CharacterWorldbookBinding>[
+          _binding(
+            id: 'bind-own',
+            worldbookId: own.id,
+            referenceType: WorldbookBindingReferenceType.embedded,
+          ),
+          _binding(
+            id: 'bind-linked',
+            worldbookId: linked.id,
+            referenceType: WorldbookBindingReferenceType.reference,
+          ),
+        ],
+        <Worldbook>[own, linked],
+      );
 
       final byId = <String, CharacterWorldbookBinding>{
         for (final binding in parsed.worldbookBindings)

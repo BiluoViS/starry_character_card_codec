@@ -335,8 +335,7 @@ void _translateDelayUntilRecursion(
   }
   // Canonical wins on mixed input, so re-read the effective gate before deciding
   // whether a level may be attached.
-  final effectiveGate =
-      _coerceBool(entry['delay_until_recursion']) ?? gate;
+  final effectiveGate = _coerceBool(entry['delay_until_recursion']) ?? gate;
 
   if (hasDialectDelay && !gate && rawDelay != null && level == null) {
     if (_coerceBool(rawDelay) == null) {
@@ -430,10 +429,7 @@ bool _hasSillyTavernEntryKey(Map<String, dynamic> source) {
 ///
 /// Threshold is exactly one character. Two-character keys (「队长」) produced no
 /// false hits in the measured set, so warning on them would be noise.
-void _warnOnBroadCjkKeys(
-  Map<String, dynamic> entry, {
-  List<String>? warnings,
-}) {
+void _warnOnBroadCjkKeys(Map<String, dynamic> entry, {List<String>? warnings}) {
   if (warnings == null) return;
   final label = _entryLabel(entry);
   for (final field in const <String>['keys', 'secondary_keys']) {
@@ -536,7 +532,9 @@ class DuplicateWorldBookEntryKey {
 /// necessarily overwrites duplicate object keys. It understands strings,
 /// escapes, arrays and nested objects; malformed JSON is deliberately ignored
 /// here and left to the subsequent standard decoder to report.
-List<DuplicateWorldBookEntryKey> findDuplicateWorldBookEntryKeys(String source) {
+List<DuplicateWorldBookEntryKey> findDuplicateWorldBookEntryKeys(
+  String source,
+) {
   try {
     return _DuplicateEntryKeyScanner(source).scan();
   } on FormatException {
