@@ -69,7 +69,7 @@ dart format --set-exit-if-changed .
 ```
 
 三条当前全绿(无 issue、66 用例全过、10 文件 0 changed；前提是本仓的 format 改动已提交)。
-CI 不检查本包格式(详见 `Starry-Prompt-Compiler/AGENTS.md` 第 4 节),
+CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
 提交前自己跑。
 
 **格式相关改动必须有往返测试**:`decode(encode(x)) == x`。字节格式的缺陷
