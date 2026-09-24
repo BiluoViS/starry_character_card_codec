@@ -28,7 +28,7 @@ PNG chara chunk、CharX、JSON,以及自包含的 `.starry` 包格式。
 (`canonical_character_package_parse_service.dart:50-57`、`:220` 写入)。
 
 **导出时据此还原的逻辑不在本包**,而在前端
-`Starry-Flutter-Frontend/lib/features/import/data/services/card_export_service.dart:166-184`
+`starry/lib/features/import/data/services/card_export_service.dart:166-184`
 的 `_characterBookWorldbook`。本包的 `exportCharacterJson`
 (`encode/card_export_service.dart:167-177`)只被动接收调用方给的书 ——
 往返闭环跨了两个仓,不要以为在 codec 内部就能读全。
