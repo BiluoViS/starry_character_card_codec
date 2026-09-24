@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 
+import '../decode/sillytavern_worldbook_dialect.dart';
 import '../schema/starry_package_schema.dart';
 
 /// Reason a `.starry` self-contained package cannot be exported.
@@ -397,10 +398,14 @@ class CardExportService {
     if (characterBookJson == null || characterBookJson.isEmpty) {
       return canonicalJson;
     }
-    final data = Map<String, dynamic>.from(
-      (canonicalJson['data'] as Map?)?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
-    )..['character_book'] = Map<String, dynamic>.from(characterBookJson);
+    final data =
+        Map<String, dynamic>.from(
+            (canonicalJson['data'] as Map?)?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+          )
+          ..['character_book'] = canonicalWorldBookToSillyTavernDialect(
+            characterBookJson,
+          );
     return <String, dynamic>{...canonicalJson, 'data': data};
   }
 

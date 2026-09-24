@@ -699,6 +699,215 @@ String _budgetTierForWeight(int weight) {
   return 'normal';
 }
 
+/// Outbound translation: renders a canonical world-book map as the
+/// SillyTavern/Risu `character_book` shape (object-map `entries` keyed by
+/// stringified uid, camelCase entry keys).
+///
+/// This is the exact inverse of [normalizeWorldBookEntries] +
+/// [translateWorldBookEntryDialect], and every mapping below is read off the
+/// inbound rules there rather than invented:
+///
+///  * `entries` list -> object map keyed by the entry's `uid` (inverse of the
+///    map branch of [normalizeWorldBookEntries], where the map key is the uid).
+///  * `keys` / `secondary_keys` -> `key` / `keysecondary` (inverse of
+///    [_fallbackKeyList]).
+///  * `disable` = `!enabled` (inverse of the decoder's `enabled = !disable`).
+///  * `order` = `-insertion_order`: the decoder maps SillyTavern's descending
+///    injection priority onto the canonical ascending `insertion_order` with a
+///    sign flip, so the flip is undone here. It is a sign inversion, not a
+///    boolean negation; the canonical display `order` has no SillyTavern home
+///    and is deliberately dropped.
+///  * `position` string -> the 0..3 code the inbound adapter reads
+///    (`before_char`=0, ..., `after_example`=3), the same number space as
+///    `WorldInfoEntryModel`'s `positionNumberToString`.
+///  * The advanced fields the model packs into `extensions.st_extra`, and the
+///    runtime-policy sub-maps (`budgetPolicy`, `activationPolicy`,
+///    `targetingPolicy`), are lifted back to the top-level camelCase fields the
+///    decoder reads as fallbacks.
+///
+/// Book-level keys are passed through unchanged: `name` / `description` /
+/// `scan_depth` / `token_budget` / `recursive_scanning` are already SillyTavern
+/// names, and the extra Starry book-level keys (`max_recursion_depth`,
+/// `allow_entry_cascade`, `tags`, `creator_notes`) have no external home --
+/// ignoring unknown keys is how SillyTavern tolerates them, and keeping them
+/// here lets this codec's own decoder read them back on re-import.
+Map<String, dynamic> canonicalWorldBookToSillyTavernDialect(
+  Map<String, dynamic> canonical,
+) {
+  final rawEntries = canonical['entries'];
+  final List<dynamic> entries = rawEntries is List
+      ? rawEntries
+      : const <dynamic>[];
+  final dialectEntries = <String, dynamic>{};
+  var fallbackIndex = 0;
+  for (final entry in entries) {
+    final raw = mapOrNull(entry);
+    if (raw == null) continue;
+    final uid = _coerceUid(raw['uid']) ?? fallbackIndex.toString();
+    fallbackIndex++;
+    dialectEntries[uid] = _dialectEntryFromCanonical(raw);
+  }
+  return <String, dynamic>{...canonical, 'entries': dialectEntries};
+}
+
+/// Position spellings, indexed by the 0..3 code SillyTavern writes.
+///
+/// Mirrors the inbound number space of `WorldInfoEntryModel.fromJson` (which
+/// renders codes back through `positionNumberToString`: `before_char`=0,
+/// `after_char`=1, `before_example`=2, `after_example`=3), so a written code
+/// re-imports to the identical position.
+const Map<String, int> _dialectPositionCodes = <String, int>{
+  'before_char': 0,
+  'after_char': 1,
+  'before_example': 2,
+  'after_example': 3,
+};
+
+int _dialectPositionCode(Object? position) {
+  if (position is int) return position;
+  final text = position?.toString().trim().toLowerCase();
+  final code = text == null ? null : _dialectPositionCodes[text];
+  return code ?? 0;
+}
+
+/// Reads one advanced field from either spelling: the model packs it into
+/// `extensions.st_extra`, while the decoder's own canonical output writes it at
+/// the entry top level. Both are canonical; prefer the direct key.
+Object? _advancedValue(
+  Map<String, dynamic> entry,
+  Map<String, dynamic> stExtra,
+  String key,
+) {
+  final direct = entry[key];
+  if (direct != null) return direct;
+  return stExtra[key];
+}
+
+Map<String, dynamic> _dialectEntryFromCanonical(Map<String, dynamic> entry) {
+  final extensions =
+      mapOrNull(entry['extensions']) ?? const <String, dynamic>{};
+  final stExtra =
+      mapOrNull(extensions['st_extra']) ?? const <String, dynamic>{};
+
+  List<String> keyList(Object? value) => (value as List? ?? const [])
+      .map((item) => item.toString())
+      .toList(growable: false);
+
+  final out = <String, dynamic>{
+    'uid': (entry['uid'] ?? '').toString(),
+    'key': keyList(entry['keys']),
+    'keysecondary': keyList(entry['secondary_keys']),
+    'comment': (entry['comment'] ?? '').toString(),
+    'content': (entry['content'] ?? '').toString(),
+    'constant': _coerceBool(_advancedValue(entry, stExtra, 'constant')) == true,
+    'selective':
+        _coerceBool(_advancedValue(entry, stExtra, 'selective')) == true,
+    'selectiveLogic':
+        _coerceInt(_advancedValue(entry, stExtra, 'selective_logic')) ?? 0,
+    'addMemo': _coerceBool(_advancedValue(entry, stExtra, 'add_memo')) == true,
+    // Inverse of the decoder's sign flip: see [canonicalWorldBookToSillyTavernDialect].
+    'order': -(_coerceInt(entry['insertion_order']) ?? 0),
+    'position': _dialectPositionCode(entry['position']),
+    'disable': _coerceBool(entry['enabled']) != true,
+    'role': _coerceInt(entry['role']) ?? 0,
+    'depth': _coerceInt(entry['depth']) ?? 0,
+    'probability': _coerceInt(entry['probability']) ?? 100,
+    'useProbability': _coerceBool(entry['use_probability']) != false,
+    'sticky': _coerceInt(entry['sticky']) ?? 0,
+    'cooldown': _coerceInt(entry['cooldown']) ?? 0,
+    'delay': _coerceInt(entry['delay']) ?? 0,
+    'group': (_advancedValue(entry, stExtra, 'group') ?? '').toString(),
+    'groupOverride':
+        _coerceInt(_advancedValue(entry, stExtra, 'group_override')) ?? 0,
+    'groupWeight':
+        _coerceInt(_advancedValue(entry, stExtra, 'group_weight')) ?? 0,
+    'useGroup':
+        _coerceBool(_advancedValue(entry, stExtra, 'use_group')) == true,
+    'useGroupScoring':
+        _coerceBool(_advancedValue(entry, stExtra, 'use_group_scoring')) ==
+        true,
+    'caseSensitive':
+        _coerceBool(_advancedValue(entry, stExtra, 'case_sensitive')) == true,
+    'matchWholeWords':
+        _coerceBool(_advancedValue(entry, stExtra, 'match_whole_words')) ==
+        true,
+    'automationId': (_advancedValue(entry, stExtra, 'automation_id') ?? '')
+        .toString(),
+    'preventRecursion':
+        _coerceBool(_advancedValue(entry, stExtra, 'prevent_recursion')) ==
+        true,
+    'excludeRecursion':
+        _coerceBool(_advancedValue(entry, stExtra, 'exclude_recursion')) ==
+        true,
+  };
+
+  // Entry-level scan depth: emit only when actually set, so the decoder leaves
+  // the canonical entry unset rather than writing it back as an explicit null.
+  final entryScanDepth = _coerceInt(
+    _advancedValue(entry, stExtra, 'scan_depth'),
+  );
+  if (entryScanDepth != null) {
+    out['scanDepth'] = entryScanDepth;
+  }
+
+  // `character_filter` (canonical name) -> `characterFilter` (dialect name).
+  final characterFilter = mapOrNull(entry['character_filter']);
+  if (characterFilter != null && characterFilter.isNotEmpty) {
+    out['characterFilter'] = characterFilter;
+  }
+
+  // delayUntilRecursion is bool | number: the boolean gate plus the level the
+  // inbound translator split out. Not delayed -> omit the field (the decoder
+  // treats absence as undelayed); level 1 stays implicit (`true`); a larger
+  // level is written as the number. The model serializes the gate inside
+  // `extensions.st_extra`, so read through the same advanced-field lookup.
+  if (_coerceBool(_advancedValue(entry, stExtra, 'delay_until_recursion')) ==
+      true) {
+    final activationPolicy =
+        mapOrNull(extensions['activationPolicy']) ?? const <String, dynamic>{};
+    final level = _coerceInt(activationPolicy['delayLevel']);
+    out['delayUntilRecursion'] = (level != null && level > 1) ? level : true;
+  }
+
+  // `weight` is only written when the book actually carries a budget tier:
+  // emitting the default 100 would synthesize a `budgetPolicy.tier` on every
+  // entry that never had one. The three-way boundary is the decoder's own
+  // (`_budgetTierForWeight`), so 101/99 are just values on the right side.
+  final budgetPolicy =
+      mapOrNull(extensions['budgetPolicy']) ?? const <String, dynamic>{};
+  final tier = budgetPolicy['tier'];
+  if (tier == 'high') {
+    out['weight'] = 101;
+  } else if (tier == 'low') {
+    out['weight'] = 99;
+  } else if (tier is String && tier.isNotEmpty) {
+    out['weight'] = 100;
+  }
+
+  // Targeting: the six `match*` booleans are re-synthesized from the canonical
+  // scan source list, and only when such a list exists at all -- the decoder
+  // creates no targeting policy when no dialect flag is present, so an entry
+  // that never targeted anything must not gain one here.
+  final targetingPolicy =
+      mapOrNull(extensions['targetingPolicy']) ?? const <String, dynamic>{};
+  final scanSources = targetingPolicy['scanSources'];
+  if (scanSources is List) {
+    for (final mapping in _scanSourceFields.entries) {
+      out[mapping.key] = scanSources.contains(mapping.value);
+    }
+  }
+
+  // Runtime-policy keys the decoder hoists from the entry top level into
+  // extensions: write them back where SillyTavern reads them.
+  for (final key in _policyPassthroughKeys) {
+    if (extensions.containsKey(key)) {
+      out[key] = extensions[key];
+    }
+  }
+
+  return out;
+}
+
 void _fallback(
   Map<String, dynamic> entry, {
   required String canonical,

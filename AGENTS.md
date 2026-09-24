@@ -54,7 +54,9 @@ PNG chara chunk、CharX、JSON,以及自包含的 `.starry` 包格式。
 
 - `decode_utils.dart` 的六个符号(`extractPngTextChunk`、`decodeJsonObject`、
   `mapOrNull`、`coerceBoolOrNull`、`looksLikeImage`、`extensionFromFileName`)
-  经 barrel 导出为公开 API,但跨七仓确认无包外调用方。收窄为私有前先全仓确认。
+  已从公共 barrel 移除导出(跨七仓确认无包外调用方)。它们仍为 `src/decode/`
+  内跨文件共享,故不加前导下划线(Dart library 私有会破坏包内跨文件引用);
+  测试经 `package:.../src/decode/decode_utils.dart` 直接导入。
   (注意:`position` 解析在整条链路上有四套互不等价的实现,
   详见 `starry_domain_entities/AGENTS.md` 第 2 节——动它之前先读那一节。)
 
