@@ -186,7 +186,7 @@ class CanonicalCharacterPackageParseService {
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
       depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
-      talkativeness: _readTalkativenessValue(characterJson['talkativeness']),
+      talkativeness: parseTalkativeness(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
       characterVersion: _readCharacterVersionValue(characterJson),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
@@ -381,7 +381,7 @@ class CanonicalCharacterPackageParseService {
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
       depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
-      talkativeness: _readTalkativenessValue(characterJson['talkativeness']),
+      talkativeness: parseTalkativeness(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
       characterVersion: _readCharacterVersionValue(characterJson),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
@@ -1020,15 +1020,6 @@ class CanonicalCharacterPackageParseService {
     final text = (raw ?? '').toString();
     if (text.trim().isEmpty) return null;
     return CharacterDepthPrompt(text: text);
-  }
-
-  /// Group-chat speaking eagerness, clamped to 0.0 - 1.0 (default 0.5).
-  double _readTalkativenessValue(dynamic raw) {
-    final parsed = raw is num
-        ? raw.toDouble()
-        : double.tryParse((raw ?? '').toString());
-    if (parsed == null || parsed.isNaN) return 0.5;
-    return parsed.clamp(0.0, 1.0).toDouble();
   }
 
   String _readCharacterVersionValue(Map<String, dynamic> json) {

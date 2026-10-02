@@ -137,7 +137,7 @@ class CardParseService {
         'post_history_instructions',
       ]),
       depthPrompt: _readDepthPrompt(canonicalData['depth_prompt']),
-      talkativeness: _readTalkativeness(canonicalData['talkativeness']),
+      talkativeness: parseTalkativeness(canonicalData['talkativeness']),
       creatorNotes: _readString(canonicalJson, ['data', 'creator_notes']),
       tags: _readList(canonicalJson, ['data', 'tags']),
       creatorUserId: _readString(canonicalJson, ['data', 'creator']),
@@ -194,16 +194,6 @@ class CardParseService {
     final text = (raw ?? '').toString().trim();
     if (text.isEmpty) return null;
     return CharacterDepthPrompt(text: text);
-  }
-
-  /// v3 stores `talkativeness` as a 0.0 - 1.0 number under `data.extensions`.
-  /// Anything missing or out of range collapses to the neutral default.
-  double _readTalkativeness(dynamic raw) {
-    final parsed = raw is num
-        ? raw.toDouble()
-        : double.tryParse(raw?.toString() ?? '');
-    if (parsed == null || parsed.isNaN) return 0.5;
-    return parsed.clamp(0.0, 1.0).toDouble();
   }
 
   Map<String, dynamic> _normalizeCharacterJson(Map<String, dynamic> json) {
