@@ -7,7 +7,7 @@ description: >-
   id remapping and asset writes stay in the host application's use cases.
   The schema/ module is the single source of truth for the .starry package
   contract shared by decode/ and encode/.
-version: 0.1.1
+version: 0.1.1-dev
 publish_to: none
 
 environment:
