@@ -717,9 +717,10 @@ String _budgetTierForWeight(int weight) {
 ///    sign flip, so the flip is undone here. It is a sign inversion, not a
 ///    boolean negation; the canonical display `order` has no SillyTavern home
 ///    and is deliberately dropped.
-///  * `position` string -> the 0..3 code the inbound adapter reads
-///    (`before_char`=0, ..., `after_example`=3), the same number space as
-///    `WorldInfoEntryModel`'s `positionNumberToString`.
+///  * `position` string -> the 0..7 code SillyTavern writes
+///    (before=0, after=1, ANTop=2, ANBottom=3, atDepth=4,
+///    EMTop=5, EMBottom=6, outlet=7). Unknown positions throw
+///    [SillyTavernExportException].
 ///  * The advanced fields the model packs into `extensions.st_extra`, and the
 ///    runtime-policy sub-maps (`budgetPolicy`, `activationPolicy`,
 ///    `targetingPolicy`), are lifted back to the top-level camelCase fields the
@@ -750,24 +751,44 @@ Map<String, dynamic> canonicalWorldBookToSillyTavernDialect(
   return <String, dynamic>{...canonical, 'entries': dialectEntries};
 }
 
-/// Position spellings, indexed by the 0..3 code SillyTavern writes.
+/// Position spellings mapped to the SillyTavern numeric code.
 ///
-/// Mirrors the inbound number space of `WorldInfoEntryModel.fromJson` (which
-/// renders codes back through `positionNumberToString`: `before_char`=0,
-/// `after_char`=1, `before_example`=2, `after_example`=3), so a written code
-/// re-imports to the identical position.
+/// Source: SillyTavern official `world_info_position` enum,
+/// public/scripts/world-info.js (commit 37943ea4, release branch).
+///   0=before_char, 1=after_char,
+///   2=before_author_note (ANTop), 3=after_author_note (ANBottom),
+///   4=at_depth, 5=before_example (EMTop), 6=after_example (EMBottom),
+///   7=outlet.
 const Map<String, int> _dialectPositionCodes = <String, int>{
   'before_char': 0,
   'after_char': 1,
-  'before_example': 2,
-  'after_example': 3,
+  'before_author_note': 2,
+  'after_author_note': 3,
+  'at_depth': 4,
+  'before_example': 5,
+  'after_example': 6,
+  'outlet': 7,
 };
 
+/// Thrown when a canonical worldbook position has no ST numeric code.
+final class SillyTavernExportException implements Exception {
+  SillyTavernExportException({required this.message});
+  final String message;
+  @override
+  String toString() => 'SillyTavernExportException: $message';
+}
+
 int _dialectPositionCode(Object? position) {
-  if (position is int) return position;
+  if (position is int) {
+    return position;
+  }
   final text = position?.toString().trim().toLowerCase();
-  final code = text == null ? null : _dialectPositionCodes[text];
-  return code ?? 0;
+  if (text == null) return 0;
+  final code = _dialectPositionCodes[text];
+  if (code != null) return code;
+  throw SillyTavernExportException(
+    message: 'Unknown worldbook position "$text" has no ST numeric code.',
+  );
 }
 
 /// Reads one advanced field from either spelling: the model packs it into
@@ -811,6 +832,7 @@ Map<String, dynamic> _dialectEntryFromCanonical(Map<String, dynamic> entry) {
     'disable': _coerceBool(entry['enabled']) != true,
     'role': _coerceInt(entry['role']) ?? 0,
     'depth': _coerceInt(entry['depth']) ?? 0,
+    'outletName': (entry['outlet_name'] ?? '').toString(),
     'probability': _coerceInt(entry['probability']) ?? 100,
     'useProbability': _coerceBool(entry['use_probability']) != false,
     'sticky': _coerceInt(entry['sticky']) ?? 0,

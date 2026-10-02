@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
+import 'package:starry_character_card_codec/src/decode/sillytavern_worldbook_dialect.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
@@ -41,7 +42,7 @@ WorldInfoEntryModel _richEntry() {
     keys: const <String>['sunset', '日落'],
     secondaryKeys: const <String>['dusk'],
     enabled: false,
-    position: 1, // after_char
+    position: 'after_char',
     insertionOrder: -40,
     probability: 75,
     useProbability: false,
@@ -106,6 +107,43 @@ WorldBookDraft _book() {
 
 void main() {
   const service = CardExportService();
+
+  /// Exports a one-entry embedded book and returns that entry's dialect map.
+  ///
+  /// This is the direct outbound surface: `exportCharacterJson` runs the
+  /// canonical -> SillyTavern dialect conversion on the embedded book, so the
+  /// returned map is exactly what an external ST client reads.
+  Map<String, dynamic> exportSingleEntry(WorldInfoEntryModel entry) {
+    final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
+    final book = WorldBookDraft(
+      id: 'wb-positions',
+      name: 'Positions',
+      description: 'pin outbound ST position codes.',
+      scanDepth: 8,
+      tokenBudget: 2048,
+      recursiveScanning: true,
+      maxRecursionDepth: 5,
+      allowEntryCascade: false,
+      tags: const <String>['lore'],
+      creatorNotes: '',
+      entries: <WorldInfoEntryModel>[entry],
+      createdAt: ts,
+      modifiedAt: ts,
+    );
+    final card =
+        jsonDecode(
+              service.exportCharacterJson(
+                _cardDraft(),
+                embeddedWorldBook: book,
+              ),
+            )
+            as Map<String, dynamic>;
+    final bookMap =
+        (card['data'] as Map<String, dynamic>)['character_book']
+            as Map<String, dynamic>;
+    final entries = bookMap['entries'] as Map<String, dynamic>;
+    return entries.values.single as Map<String, dynamic>;
+  }
 
   test('embedded character_book emits the dialect object-map shape', () {
     final card =
@@ -231,7 +269,7 @@ void main() {
       expect(rich.content, 'rich body');
       expect(rich.comment, 'rich entry');
       expect(rich.enabled, isFalse);
-      expect(rich.position, 1);
+      expect(rich.position, 'after_char');
       expect(rich.insertionOrder, -40);
       expect(rich.probability, 75);
       expect(rich.useProbability, isFalse);
@@ -288,5 +326,96 @@ void main() {
         jsonDecode(service.exportWorldBookJson(book)) as Map<String, dynamic>;
     expect(decoded, equals(book.toCanonicalJson()));
     expect(decoded['entries'], isA<List<dynamic>>());
+  });
+
+  group('outbound worldbook export emits official ST position codes', () {
+    test(
+      'each canonical position maps to its official world_info_position code',
+      () {
+        // Source: SillyTavern `public/scripts/world-info.js` world_info_position
+        // enum (release branch, commit 37943ea4). The exporter must emit these
+        // exact numbers, not the legacy 0..3 subset.
+        const official = <String, int>{
+          'before_char': 0,
+          'after_char': 1,
+          'before_author_note': 2, // ANTop
+          'after_author_note': 3, // ANBottom
+          'at_depth': 4, // atDepth
+          'before_example': 5, // EMTop
+          'after_example': 6, // EMBottom
+          'outlet': 7,
+        };
+
+        official.forEach((position, code) {
+          final entry = exportSingleEntry(
+            WorldInfoEntryModel(
+              uid: 'p-$code',
+              content: 'body',
+              keys: <String>['k'],
+              position: position,
+            ),
+          );
+          expect(
+            entry['position'],
+            code,
+            reason: '$position must emit official ST code $code',
+          );
+          expect(entry['position'], isA<int>());
+        });
+      },
+    );
+
+    test(
+      'an unrecognized position string throws SillyTavernExportException',
+      () {
+        // A position the domain model carried but that has no ST numeric code
+        // must fail the export loudly rather than silently collapsing to code 0.
+        expect(
+          () => exportSingleEntry(
+            WorldInfoEntryModel(
+              uid: 'p-bad',
+              content: 'body',
+              keys: <String>['k'],
+              position: 'not_a_real_st_position',
+            ),
+          ),
+          throwsA(isA<SillyTavernExportException>()),
+        );
+      },
+    );
+  });
+
+  group('outletName export precedence', () {
+    test('extensions.outletName wins over top-level outlet_name', () {
+      // The inbound decoder hoists the ST-native `outletName` into extensions;
+      // the exporter writes it back out of extensions, over the domain's
+      // top-level `outlet_name` projection, so a round trip preserves the value
+      // SillyTavern actually authored instead of the empty domain projection.
+      final entry = exportSingleEntry(
+        WorldInfoEntryModel(
+          uid: 'o-1',
+          content: 'body',
+          keys: <String>['k'],
+          position: 'outlet',
+          outletName: 'from-domain',
+          extensions: const <String, dynamic>{'outletName': 'from-extensions'},
+        ),
+      );
+      expect(entry['outletName'], 'from-extensions');
+    });
+
+    test('top-level outlet_name is used when extensions carries none', () {
+      // With no hoisted runtime copy, the domain projection is the value.
+      final entry = exportSingleEntry(
+        WorldInfoEntryModel(
+          uid: 'o-2',
+          content: 'body',
+          keys: <String>['k'],
+          position: 'outlet',
+          outletName: 'from-domain',
+        ),
+      );
+      expect(entry['outletName'], 'from-domain');
+    });
   });
 }
