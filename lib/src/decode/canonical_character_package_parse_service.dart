@@ -681,7 +681,9 @@ class CanonicalCharacterPackageParseService {
                     .map((item) => item.toString())
                     .toList(growable: false),
             enabled: data['enabled'] as bool? ?? true,
-            position: (data['position'] ?? 'before_char').toString(),
+            position: WorldInfoEntryModel.fromJson({
+              'position': data['position'],
+            }).position,
             role: data['role'] as int? ?? 0,
             entryOrder: data['order'] as int? ?? 0,
             depth: data['depth'] as int? ?? 0,

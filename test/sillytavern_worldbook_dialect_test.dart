@@ -66,6 +66,35 @@ Map<String, dynamic> _stEntry({
 }
 
 void main() {
+  test(
+    'browser JSON and filesystem imports use the same dialect parser',
+    () async {
+      final source = <String, dynamic>{
+        'name': 'Uploaded lore',
+        'entries': <String, dynamic>{
+          '0': _stEntry(
+            uid: 0,
+            key: ['island'],
+            overrides: {'disable': true, 'sticky': 3},
+          ),
+        },
+      };
+      final fromFile = await _parseBook(source);
+      final fromBytes = CardParseService(
+        uuid: _seededUuid(909),
+        clock: _frozenClock,
+      ).parseWorldBookJson(jsonEncode(source));
+      expect(fromBytes.canonicalJson, fromFile.canonicalJson);
+      expect(fromBytes.draft.toStorageJson(), fromFile.draft.toStorageJson());
+      expect(fromBytes.warnings, fromFile.warnings);
+      final roundTrip = CardParseService(
+        uuid: _seededUuid(909),
+        clock: _frozenClock,
+      ).parseWorldBookJson(jsonEncode(fromBytes.canonicalJson));
+      expect(roundTrip.draft.toStorageJson(), fromBytes.draft.toStorageJson());
+    },
+  );
+
   group('SillyTavern world-book dialect', () {
     test(
       'native ST export parses: object-map entries + camelCase keys',

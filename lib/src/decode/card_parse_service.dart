@@ -165,6 +165,11 @@ class CardParseService {
       throw const FormatException('Only JSON world books are supported');
     }
     final rawJson = await File(normalizedPath).readAsString();
+    return parseWorldBookJson(rawJson);
+  }
+
+  /// Parses uploaded or browser-picked JSON without a filesystem dependency.
+  ParsedWorldBookPackage parseWorldBookJson(String rawJson) {
     final duplicateEntryKeys = findDuplicateWorldBookEntryKeys(rawJson);
     final jsonMap = jsonDecode(rawJson) as Map<String, dynamic>;
     final now = _clock.now();
