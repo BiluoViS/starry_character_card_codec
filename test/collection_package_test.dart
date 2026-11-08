@@ -1,0 +1,84 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:starry_character_card_codec/starry_character_card_codec.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
+import 'package:test/test.dart';
+
+StarryCollectionPackage _package() {
+  final skill = SkillAsset(
+    id: 'skill',
+    displayName: 'Role',
+    summary: 'Act',
+    files: [
+      SkillFile.text(
+        'SKILL.md',
+        '---\nname: role\ndescription: Act\n---\n\nAct.',
+      ),
+      SkillFile(
+        path: 'assets/reference.bin',
+        bytes: Uint8List.fromList([0, 255, 10]),
+      ),
+    ],
+  );
+  return StarryCollectionPackage(
+    collection: AssetCollection(id: 'set', name: 'Set'),
+    items: [
+      AssetCollectionItem(
+        id: 'member',
+        collectionId: 'set',
+        targetType: 'skill',
+        targetId: skill.id,
+        group: 'Roleplay',
+        note: 'Start here',
+      ),
+    ],
+    resources: [
+      StarryCollectionResource(
+        id: skill.id,
+        resourceType: 'skill',
+        data: skill.toJson(),
+      ),
+    ],
+  );
+}
+
+void main() {
+  const codec = StarryCollectionPackageCodec();
+  test('collection round trip preserves membership and real Skill files', () {
+    final original = _package();
+    final decoded = codec.decode(codec.encode(original));
+    expect(decoded.collection.toJson(), original.collection.toJson());
+    expect(decoded.items.single.toJson(), original.items.single.toJson());
+    expect(decoded.resources.single.data, original.resources.single.data);
+  });
+  test('missing member prevents export', () {
+    final original = _package();
+    expect(
+      () => codec.encode(
+        StarryCollectionPackage(
+          collection: original.collection,
+          items: original.items,
+          resources: [],
+        ),
+      ),
+      throwsFormatException,
+    );
+  });
+  test('unlisted file and tampered Skill bytes are rejected', () {
+    for (final path in ['extra.md', 'skills/skill/SKILL.md']) {
+      final archive = ZipDecoder().decodeBytes(codec.encode(_package()));
+      final changed = Archive();
+      for (final file in archive) {
+        if (file.name != path) changed.addFile(file);
+      }
+      final bytes = utf8.encode('tampered');
+      changed.addFile(ArchiveFile(path, bytes.length, bytes));
+      expect(
+        () => codec.decode(Uint8List.fromList(ZipEncoder().encode(changed))),
+        throwsFormatException,
+      );
+    }
+  });
+}
