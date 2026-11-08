@@ -16,3 +16,4 @@ export 'src/decode/canonical_character_package_parse_service.dart';
 export 'src/decode/card_parse_service.dart';
 export 'src/encode/card_export_service.dart';
 export 'src/schema/starry_package_schema.dart';
+export 'src/schema/starry_skill_archive.dart' show StarrySkillPackageCodec;

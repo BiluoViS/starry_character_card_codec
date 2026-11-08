@@ -8,6 +8,7 @@ import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 
 import '../decode/sillytavern_worldbook_dialect.dart';
 import '../schema/starry_package_schema.dart';
+import '../schema/starry_skill_archive.dart';
 
 /// Reason a `.starry` self-contained package cannot be exported.
 enum StarryExportPreflightIssueCode {
@@ -118,6 +119,9 @@ class StarryPackageExportInput {
     required this.live2dAliasMappings,
     required this.live2dBindings,
     required this.layeredSpriteMappings,
+    this.skills = const [],
+    this.skillBindings = const [],
+    this.acquisitionOrigins = const {},
   });
 
   final Character character;
@@ -145,6 +149,9 @@ class StarryPackageExportInput {
   final List<Live2dAliasMapping> live2dAliasMappings;
   final List<Live2dBinding> live2dBindings;
   final List<LayeredSpriteMapping> layeredSpriteMappings;
+  final List<SkillAsset> skills;
+  final List<CharacterSkillBinding> skillBindings;
+  final Map<String, Map<String, Object?>> acquisitionOrigins;
 }
 
 /// A preview image resolved to raw bytes plus its canonical extension.
@@ -243,10 +250,48 @@ class CardExportService {
     }
 
     final archive = Archive();
+    validateStarryPackageGraph(
+      characterId: input.character.id,
+      relations: input.relations,
+      worldbookBindings: input.worldbookBindings,
+      worldbooks: input.worldbooks,
+      packagedMedia: [
+        for (final media in input.media)
+          PackagedMedia(
+            contentHash: media.contentHash,
+            mediaType: media.mediaType,
+            archivePath: '',
+            fileName: '',
+            bytes: media.bytes,
+          ),
+      ],
+      live2dAliasMappings: input.live2dAliasMappings,
+      live2dBindings: input.live2dBindings,
+      layeredSpriteMappings: input.layeredSpriteMappings,
+      skills: input.skills,
+      skillBindings: input.skillBindings,
+    );
     final assetBlobPaths = <String, String>{};
     final manifest = <String, dynamic>{
       'package_type': kStarryCharacterPackageType,
       'package_version': kStarryCharacterPackageVersion,
+      'skills': writeStarrySkills(archive, input.skills),
+      'acquisition_origins': readStarryAcquisitionOrigins(
+        input.acquisitionOrigins,
+        resourceIds: {
+          input.character.id,
+          input.preset.id,
+          if (input.authorship != null) input.authorship!.id,
+          ...input.relations.map((item) => item.id),
+          ...input.worldbookBindings.map((item) => item.id),
+          ...input.skillBindings.map((item) => item.id),
+          ...input.skills.map((item) => item.id),
+          ...input.worldbooks.map((item) => item.id),
+          ...input.live2dAliasMappings.map((item) => item.id),
+          ...input.live2dBindings.map((item) => item.id),
+          ...input.layeredSpriteMappings.map((item) => item.id),
+        },
+      ),
       'character': <String, dynamic>{
         'character_id': input.character.id,
         'preset_id': input.preset.id,
@@ -282,6 +327,11 @@ class CardExportService {
       archive,
       kStarryRelationsJsonPath,
       input.relations.map((item) => item.toJson()).toList(growable: false),
+    );
+    _addJsonFile(
+      archive,
+      kStarrySkillBindingsJsonPath,
+      input.skillBindings.map((item) => item.toJson()).toList(growable: false),
     );
     _addJsonFile(
       archive,

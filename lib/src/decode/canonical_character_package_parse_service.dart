@@ -10,6 +10,7 @@ import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:uuid/uuid.dart';
 
 import '../schema/starry_package_schema.dart';
+import '../schema/starry_skill_archive.dart';
 import 'decode_utils.dart';
 import 'sillytavern_worldbook_dialect.dart';
 
@@ -40,6 +41,9 @@ class ParsedCanonicalCharacterPackage {
     required this.normalizedMappingsJson,
     this.avatarBytes,
     this.avatarExtension,
+    this.skills = const [],
+    this.skillBindings = const [],
+    this.acquisitionOrigins = const {},
   });
 
   final String presetId;
@@ -55,6 +59,9 @@ class ParsedCanonicalCharacterPackage {
   /// having been linked to it. Without that mark, re-exporting the card would
   /// silently drop its `character_book`.
   final List<CharacterWorldbookBinding> worldbookBindings;
+  final List<SkillAsset> skills;
+  final List<CharacterSkillBinding> skillBindings;
+  final Map<String, Map<String, Object?>> acquisitionOrigins;
 
   /// Media physically present in the archive, addressed by content hash.
   ///
@@ -104,12 +111,17 @@ class CanonicalCharacterPackageParseService {
   Future<ParsedCanonicalCharacterPackage> parse(String filePath) async {
     final file = File(filePath);
     final bytes = await file.readAsBytes();
+    return parseBytes(bytes, originalFilename: file.uri.pathSegments.last);
+  }
+
+  ParsedCanonicalCharacterPackage parseBytes(
+    Uint8List bytes, {
+    required String originalFilename,
+  }) {
+    final filePath = originalFilename;
     final lowerPath = filePath.toLowerCase();
     if (lowerPath.endsWith('.starry')) {
-      return _parseStarryArchive(
-        bytes,
-        originalFilename: file.uri.pathSegments.last,
-      );
+      return _parseStarryArchive(bytes, originalFilename: originalFilename);
     }
 
     Map<String, dynamic> rawJson;
@@ -252,7 +264,7 @@ class CanonicalCharacterPackageParseService {
           ? 'image/png'
           : 'application/json',
       size: bytes.length,
-      originalFilename: file.uri.pathSegments.last,
+      originalFilename: originalFilename,
       subjectSha256: sha256.convert(bytes).toString(),
       normalizedCharacterJson: characterJson,
       normalizedAuthorshipJson: authorshipJson,
@@ -270,18 +282,23 @@ class CanonicalCharacterPackageParseService {
     Uint8List bytes, {
     required String originalFilename,
   }) {
-    final archive = ZipDecoder().decodeBytes(bytes);
-    final files = <String, ArchiveFile>{
-      for (final file in archive)
-        if (file.isFile) file.name.replaceAll('\\', '/'): file,
-    };
+    final files = indexStarryArchive(bytes);
     final manifest = _readRequiredJson(files, kStarryManifestPath);
     final packageVersion = _readPackageVersion(manifest['package_version']);
-    // In this branch, .starry v1 is defined as a self-contained package.
     if (manifest['package_type'] != kStarryCharacterPackageType ||
         packageVersion != kStarryCharacterPackageVersion) {
       throw const FormatException('Invalid .starry package manifest');
     }
+    final skills = readStarrySkills(files, manifest['skills']);
+    final skillBindings =
+        _readRequiredListJson(files, kStarrySkillBindingsJsonPath)
+            .map((raw) {
+              if (raw is! Map<String, dynamic>) {
+                throw const FormatException('Invalid packaged skill binding');
+              }
+              return CharacterSkillBinding.fromJson(raw);
+            })
+            .toList(growable: false);
     final manifestCharacter =
         mapOrNull(manifest['character']) ?? const <String, dynamic>{};
     final manifestAssets = mapOrNull(manifest['assets']);
@@ -494,6 +511,9 @@ class CanonicalCharacterPackageParseService {
       actualIds: layeredSpriteMappings.map((item) => item.id),
     );
     validateStarryPackageGraph(
+      characterId: character.id,
+      skills: skills,
+      skillBindings: skillBindings,
       relations: relations,
       worldbookBindings: worldbookBindings,
       worldbooks: worldbooks,
@@ -509,6 +529,8 @@ class CanonicalCharacterPackageParseService {
       authorship: authorship,
       worldbooks: worldbooks,
       worldbookBindings: worldbookBindings,
+      skills: skills,
+      skillBindings: skillBindings,
       packagedMedia: packagedMedia,
       live2dAliasMappings: live2dAliasMappings,
       live2dBindings: live2dBindings,
@@ -518,6 +540,22 @@ class CanonicalCharacterPackageParseService {
       suggestedPresetDescription: (presetJson['description'] ?? '').toString(),
       relations: relations,
       sourceFormat: 'starry',
+      acquisitionOrigins: readStarryAcquisitionOrigins(
+        manifest['acquisition_origins'],
+        resourceIds: {
+          character.id,
+          presetId,
+          if (authorship != null) authorship.id,
+          ...relations.map((item) => item.id),
+          ...worldbookBindings.map((item) => item.id),
+          ...skillBindings.map((item) => item.id),
+          ...skills.map((item) => item.id),
+          ...worldbooks.map((item) => item.id),
+          ...live2dAliasMappings.map((item) => item.id),
+          ...live2dBindings.map((item) => item.id),
+          ...layeredSpriteMappings.map((item) => item.id),
+        },
+      ),
       mediaType: 'application/zip',
       size: bytes.length,
       originalFilename: originalFilename,
@@ -542,6 +580,10 @@ class CanonicalCharacterPackageParseService {
         'manifest': manifest,
         'relations': relationList,
         'worldbook_bindings': worldbookBindingList,
+        'skills': skills.map((skill) => skill.toJson()).toList(),
+        'skill_bindings': skillBindings
+            .map((binding) => binding.toJson())
+            .toList(),
         'live2d_alias_mappings': live2dAliasMappings
             .map((item) => item.toJson())
             .toList(),

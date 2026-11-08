@@ -13,14 +13,40 @@ import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 /// Manifest `package_type` discriminator for a self-contained character package.
 const String kStarryCharacterPackageType = 'starry_character';
 
-/// Manifest `package_version` for the content-addressed self-contained layout.
-///
-/// Bumped from 1 when media stopped being described by an `AssetDescriptor` (a
-/// row from one installation's storage table, complete with local paths and
-/// bucket names) and became addressed by the hash of its own bytes. No
-/// compatibility path exists for version 1 because no `.starry` file was ever
-/// distributed.
-const int kStarryCharacterPackageVersion = 2;
+/// Current exchange format, including multi-file skills and character bindings.
+const int kStarryCharacterPackageVersion = 3;
+const String kStarrySkillPackageType = 'starry_skill';
+const String kStarryCollectionPackageType = 'starry_collection';
+
+/// Source claims travel outside editable content. Hosts retain them separately;
+/// the server verifies the owning working row before inheriting its permissions.
+Map<String, Map<String, Object?>> readStarryAcquisitionOrigins(
+  Object? value, {
+  required Set<String> resourceIds,
+}) {
+  if (value == null) return const {};
+  if (value is! Map || value.length > 4096) {
+    throw const FormatException('Invalid package acquisition origins');
+  }
+  final result = <String, Map<String, Object?>>{};
+  for (final entry in value.entries) {
+    final origin = entry.value;
+    if (entry.key is! String ||
+        !resourceIds.contains(entry.key) ||
+        origin is! Map ||
+        origin.length != 3 ||
+        origin['owner_user_id'] is! String ||
+        (origin['owner_user_id'] as String).isEmpty ||
+        origin['resource_type'] is! String ||
+        (origin['resource_type'] as String).isEmpty ||
+        origin['resource_id'] is! String ||
+        (origin['resource_id'] as String).isEmpty) {
+      throw const FormatException('Invalid package acquisition origin');
+    }
+    result[entry.key as String] = Map<String, Object?>.from(origin);
+  }
+  return result;
+}
 
 // Archive member paths / prefixes (POSIX-normalized, forward slashes).
 const String kStarryManifestPath = 'manifest.json';
@@ -36,6 +62,8 @@ const String kStarryRelationsJsonPath = 'preset/relations.json';
 /// relations would misstate its scope.
 const String kStarryWorldbookBindingsJsonPath =
     'character/worldbook_bindings.json';
+const String kStarrySkillBindingsJsonPath = 'character/skill_bindings.json';
+const String kStarrySkillsPrefix = 'skills/';
 const String kStarryWorldbooksPrefix = 'worldbooks/';
 const String kStarryAssetsPrefix = 'assets/';
 const String kStarryAssetBlobsPrefix = 'asset_blobs/';
@@ -82,7 +110,9 @@ void validateManifestMappingIds({
 }) {
   final manifestSet = manifestIds.toSet();
   final actualSet = actualIds.toSet();
-  if (manifestSet.length != actualSet.length ||
+  if (manifestSet.length != manifestIds.length ||
+      actualSet.length != actualIds.length ||
+      manifestSet.length != actualSet.length ||
       manifestSet.difference(actualSet).isNotEmpty ||
       actualSet.difference(manifestSet).isNotEmpty) {
     throw FormatException('Manifest $label does not match packaged mappings');
@@ -169,6 +199,9 @@ void validateStarryPackageGraph({
   required List<Live2dAliasMapping> live2dAliasMappings,
   required List<Live2dBinding> live2dBindings,
   required List<LayeredSpriteMapping> layeredSpriteMappings,
+  String? characterId,
+  List<SkillAsset> skills = const [],
+  List<CharacterSkillBinding> skillBindings = const [],
 }) {
   // Three values, all preset-scoped presentation configuration. `worldbook` is
   // absent because a worldbook is attached to the character, not configured per
@@ -213,10 +246,33 @@ void validateStarryPackageGraph({
   // claim content it lacks, which is the failure the relation check above has
   // always guarded against for assets.
   for (final binding in worldbookBindings) {
+    if (characterId != null && binding.characterId != characterId) {
+      throw const FormatException(
+        'Worldbook binding belongs to another character',
+      );
+    }
     if (!worldbookIds.contains(binding.worldbookId)) {
       throw FormatException(
         'Worldbook binding points to missing worldbook: ${binding.worldbookId}',
       );
+    }
+  }
+
+  final skillIds = skills.map((skill) => skill.id).toSet();
+  if (skillIds.length != skills.length) {
+    throw const FormatException('Duplicate packaged skill id');
+  }
+  final bindingIds = <String>{};
+  final boundSkills = <String>{};
+  for (final binding in skillBindings) {
+    if (characterId != null && binding.characterId != characterId) {
+      throw const FormatException('Skill binding belongs to another character');
+    }
+    if (!skillIds.contains(binding.skillId)) {
+      throw const FormatException('Skill binding points to missing skill');
+    }
+    if (!bindingIds.add(binding.id) || !boundSkills.add(binding.skillId)) {
+      throw const FormatException('Duplicate character skill binding');
     }
   }
 
