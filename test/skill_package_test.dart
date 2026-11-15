@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
@@ -108,6 +109,47 @@ Uint8List _rewrite(
 }
 
 void main() {
+  test(
+    'standalone cover is self-contained and rejects missing or corrupt bytes',
+    () {
+      const codec = StarrySkillPackageCodec();
+      final bytes = Uint8List.fromList([10, 20, 30]);
+      final hash = sha256.convert(bytes).toString();
+      final skill = _skill().copyWith(coverContentHash: DraftField.set(hash));
+      final package = codec.encode(
+        skill,
+        media: [
+          PackagedMedia(
+            contentHash: hash,
+            mediaType: 'image/webp',
+            archivePath: 'asset_blobs/$hash/content',
+            fileName: 'content',
+            bytes: bytes,
+          ),
+        ],
+      );
+      expect(codec.decode(package).toJson(), skill.toJson());
+      expect(codec.packagedMedia(package).single.bytes, bytes);
+      expect(() => codec.encode(skill), throwsFormatException);
+      expect(
+        () => codec.decode(
+          _rewrite(package, remove: {'asset_blobs/$hash/content'}),
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => codec.decode(
+          _rewrite(
+            package,
+            replace: {
+              'asset_blobs/$hash/content': [1, 2, 3],
+            },
+          ),
+        ),
+        throwsFormatException,
+      );
+    },
+  );
   test('standard single-directory Skill zip keeps reference bytes', () {
     final archive = Archive();
     for (final file in _skill().files) {
@@ -160,6 +202,51 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+
+  test('standalone Skill keeps author outside editable content', () {
+    final authors = {
+      _skill().id: <String, Object?>{
+        'kind': 'external',
+        'id': '',
+        'name': 'Original writer',
+        'avatar': '',
+        'delegated': false,
+      },
+    };
+    final bytes = codec.encode(_skill(), assetAttributions: authors);
+    expect(codec.assetAttributions(bytes), authors);
+    expect(codec.decode(bytes).toJson(), _skill().toJson());
+    expect(
+      () => codec.encode(
+        _skill(),
+        assetAttributions: {'unrelated': authors.values.single},
+      ),
+      throwsFormatException,
+    );
+    final manifest =
+        jsonDecode(
+              utf8.decode(
+                ZipDecoder()
+                        .decodeBytes(bytes)
+                        .files
+                        .firstWhere((file) => file.name == kStarryManifestPath)
+                        .content
+                    as List<int>,
+              ),
+            )
+            as Map<String, dynamic>;
+    manifest['asset_attributions'] = {'unrelated': authors.values.single};
+    expect(
+      () => codec.decode(
+        _rewrite(
+          bytes,
+          replace: {kStarryManifestPath: utf8.encode(jsonEncode(manifest))},
+        ),
+      ),
+      throwsFormatException,
+    );
+    expect(codec.assetAttributions(codec.encode(_skill())), isEmpty);
   });
 
   test(

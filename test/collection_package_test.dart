@@ -53,6 +53,32 @@ void main() {
     expect(decoded.items.single.toJson(), original.items.single.toJson());
     expect(decoded.resources.single.data, original.resources.single.data);
   });
+  test('collection retains distinct authors for its root and members', () {
+    final original = _package();
+    final authors = {
+      for (final id in ['set', 'skill'])
+        id: <String, Object?>{
+          'kind': 'external',
+          'id': '',
+          'name': '$id original writer',
+          'avatar': '',
+          'delegated': false,
+        },
+    };
+    final decoded = codec.decode(
+      codec.encode(
+        StarryCollectionPackage(
+          collection: original.collection,
+          items: original.items,
+          resources: original.resources,
+          assetAttributions: authors,
+        ),
+      ),
+    );
+    expect(decoded.assetAttributions, authors);
+    expect(decoded.collection.toJson(), original.collection.toJson());
+    expect(decoded.resources.single.data, original.resources.single.data);
+  });
   test('missing member prevents export', () {
     final original = _package();
     expect(

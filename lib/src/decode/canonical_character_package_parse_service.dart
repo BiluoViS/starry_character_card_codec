@@ -44,6 +44,7 @@ class ParsedCanonicalCharacterPackage {
     this.skills = const [],
     this.skillBindings = const [],
     this.acquisitionOrigins = const {},
+    this.assetAttributions = const {},
   });
 
   final String presetId;
@@ -62,6 +63,7 @@ class ParsedCanonicalCharacterPackage {
   final List<SkillAsset> skills;
   final List<CharacterSkillBinding> skillBindings;
   final Map<String, Map<String, Object?>> acquisitionOrigins;
+  final Map<String, Map<String, Object?>> assetAttributions;
 
   /// Media physically present in the archive, addressed by content hash.
   ///
@@ -169,6 +171,9 @@ class CanonicalCharacterPackageParseService {
     final characterJson = _normalizeLegacyCharacterJson(rawJson);
     final authorshipJson = _normalizeLegacyAuthorshipJson(rawJson);
     final embeddedWorldbookJson = mapOrNull(characterJson['character_book']);
+    final embeddedAttribution = mapOrNull(
+      embeddedWorldbookJson?['extensions'],
+    )?['starry_asset_attribution'];
     final worldbooks = embeddedWorldbookJson == null
         ? const <Worldbook>[]
         : <Worldbook>[
@@ -253,6 +258,12 @@ class CanonicalCharacterPackageParseService {
       // A legacy card carries no preset-scoped presentation configuration: it has
       // no assets, no Live2D model and no sprite sheet to order.
       relations: const <CharacterPresetRelation>[],
+      assetAttributions: readStarryAssetAttributions(
+        embeddedAttribution == null
+            ? null
+            : {worldbooks.single.id: embeddedAttribution},
+        resourceIds: worldbooks.map((book) => book.id).toSet(),
+      ),
       sourceFormat: lowerPath.endsWith('.charx')
           ? 'charx'
           : lowerPath.endsWith('.png')
@@ -540,6 +551,15 @@ class CanonicalCharacterPackageParseService {
       suggestedPresetDescription: (presetJson['description'] ?? '').toString(),
       relations: relations,
       sourceFormat: 'starry',
+      assetAttributions: readStarryAssetAttributions(
+        manifest['asset_attributions'],
+        resourceIds: {
+          character.id,
+          presetId,
+          ...worldbooks.map((item) => item.id),
+          ...skills.map((item) => item.id),
+        },
+      ),
       acquisitionOrigins: readStarryAcquisitionOrigins(
         manifest['acquisition_origins'],
         resourceIds: {
@@ -648,6 +668,12 @@ class CanonicalCharacterPackageParseService {
     final source = mapOrNull(json['data']) ?? json;
     return <String, dynamic>{
       'creator_user_id': (source['creator_user_id'] ?? '').toString(),
+      'creator_name': (source['creator'] ?? '').toString(),
+      if (mapOrNull(source['extensions'])?['starry_asset_attribution']
+          case final Object attribution)
+        'asset_attribution': AssetPublicationAuthor.fromJson(
+          Map<String, dynamic>.from(attribution as Map),
+        ).toJson(),
     };
   }
 
@@ -785,9 +811,8 @@ class CanonicalCharacterPackageParseService {
           .map((item) => item.toString())
           .toList(growable: false),
       creatorNotes: (json['creator_notes'] ?? '').toString(),
-      extensions:
-          (json['extensions'] as Map?)?.cast<String, dynamic>() ??
-          const <String, dynamic>{},
+      extensions: {...?(json['extensions'] as Map?)?.cast<String, dynamic>()}
+        ..remove('starry_asset_attribution'),
       isSystem: false,
       visibilityScope: 'private',
       createdAt: now,

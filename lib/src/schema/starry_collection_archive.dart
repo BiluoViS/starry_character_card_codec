@@ -19,6 +19,7 @@ class StarryCollectionPackage {
     required this.resources,
     this.media = const [],
     this.acquisitionOrigins = const {},
+    this.assetAttributions = const {},
   });
 
   final AssetCollection collection;
@@ -26,6 +27,7 @@ class StarryCollectionPackage {
   final List<StarryCollectionResource> resources;
   final List<PackagedMedia> media;
   final Map<String, Map<String, Object?>> acquisitionOrigins;
+  final Map<String, Map<String, Object?>> assetAttributions;
 }
 
 class StarryCollectionResource {
@@ -132,6 +134,14 @@ class StarryCollectionPackageCodec {
       'media': media,
       'acquisition_origins': readStarryAcquisitionOrigins(
         package.acquisitionOrigins,
+        resourceIds: {
+          package.collection.id,
+          ...package.items.map((item) => item.id),
+          ...package.resources.map((item) => item.id),
+        },
+      ),
+      'asset_attributions': readStarryAssetAttributions(
+        package.assetAttributions,
         resourceIds: {
           package.collection.id,
           ...package.items.map((item) => item.id),
@@ -248,6 +258,16 @@ class StarryCollectionPackageCodec {
       media: media,
       acquisitionOrigins: readStarryAcquisitionOrigins(
         manifest['acquisition_origins'],
+        resourceIds: {
+          collection.id,
+          ...resources.map((item) => item.id),
+          ...rawItems.cast<Map<String, dynamic>>().map(
+            (item) => item['id'] as String,
+          ),
+        },
+      ),
+      assetAttributions: readStarryAssetAttributions(
+        manifest['asset_attributions'],
         resourceIds: {
           collection.id,
           ...resources.map((item) => item.id),

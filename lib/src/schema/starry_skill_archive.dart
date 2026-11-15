@@ -255,18 +255,56 @@ class StarrySkillPackageCodec {
     );
   }
 
+  Map<String, Map<String, Object?>> assetAttributions(Uint8List bytes) {
+    final files = indexStarryArchive(bytes);
+    if (!files.containsKey(kStarryManifestPath)) return const {};
+    final skill = decode(bytes);
+    return readStarryAssetAttributions(
+      readStarryJson(files, kStarryManifestPath)['asset_attributions'],
+      resourceIds: {skill.id},
+    );
+  }
+
   Uint8List encode(
     SkillAsset skill, {
     Map<String, Map<String, Object?>> acquisitionOrigins = const {},
+    Map<String, Map<String, Object?>> assetAttributions = const {},
+    List<PackagedMedia> media = const [],
   }) {
     final archive = Archive();
+    final hashes = <String>{};
+    final inventory = <Map<String, Object?>>[];
+    for (final blob in media) {
+      if (blob.contentHash != skill.coverContentHash ||
+          sha256.convert(blob.bytes).toString() != blob.contentHash ||
+          !hashes.add(blob.contentHash)) {
+        throw const FormatException('Invalid Skill cover blob');
+      }
+      final path = 'asset_blobs/${blob.contentHash}/content';
+      archive.addFile(ArchiveFile(path, blob.bytes.length, blob.bytes));
+      inventory.add({
+        'path': path,
+        'sha256': blob.contentHash,
+        'size': blob.bytes.length,
+        'media_type': blob.mediaType,
+      });
+    }
+    if (skill.coverContentHash != null &&
+        !hashes.contains(skill.coverContentHash)) {
+      throw const FormatException('Missing Skill cover blob');
+    }
     final manifest = {
       'package_type': kStarrySkillPackageType,
       'package_version': kStarryCharacterPackageVersion,
       'root_skill_id': skill.id,
       'skills': writeStarrySkills(archive, [skill]),
+      'media': inventory,
       'acquisition_origins': readStarryAcquisitionOrigins(
         acquisitionOrigins,
+        resourceIds: {skill.id},
+      ),
+      'asset_attributions': readStarryAssetAttributions(
+        assetAttributions,
         resourceIds: {skill.id},
       ),
     };
@@ -290,6 +328,73 @@ class StarrySkillPackageCodec {
       manifest['acquisition_origins'],
       resourceIds: {skills.single.id},
     );
+    readStarryAssetAttributions(
+      manifest['asset_attributions'],
+      resourceIds: {skills.single.id},
+    );
+    _readMedia(files, manifest, skills.single);
     return skills.single;
+  }
+
+  /// Standard Markdown/directory imports have no CAS inventory. Self-contained
+  /// packages are checked before the host admits the already-compressed bytes.
+  List<PackagedMedia> packagedMedia(Uint8List bytes) {
+    final files = indexStarryArchive(bytes);
+    if (!files.containsKey(kStarryManifestPath)) return const [];
+    final skill = decode(bytes);
+    return _readMedia(files, readStarryJson(files, kStarryManifestPath), skill);
+  }
+
+  List<PackagedMedia> _readMedia(
+    Map<String, ArchiveFile> files,
+    Map<String, dynamic> manifest,
+    SkillAsset skill,
+  ) {
+    final rawMedia = manifest['media'] ?? const <Object?>[];
+    if (rawMedia is! List) {
+      throw const FormatException('Invalid Skill media inventory');
+    }
+    final media = <PackagedMedia>[];
+    final consumed = <String>{kStarryManifestPath};
+    final hashes = <String>{};
+    for (final raw in rawMedia) {
+      if (raw is! Map ||
+          raw['sha256'] != skill.coverContentHash ||
+          raw['sha256'] is! String ||
+          raw['media_type'] is! String ||
+          raw['size'] is! int ||
+          !hashes.add(raw['sha256'] as String)) {
+        throw const FormatException('Invalid Skill cover inventory');
+      }
+      final hash = raw['sha256'] as String;
+      final path = 'asset_blobs/$hash/content';
+      final file = files[path];
+      if (raw['path'] != path || file == null || !consumed.add(path)) {
+        throw const FormatException('Missing Skill cover file');
+      }
+      final bytes = Uint8List.fromList(file.content as List<int>);
+      if (bytes.length != raw['size'] ||
+          sha256.convert(bytes).toString() != hash) {
+        throw const FormatException('Skill cover integrity check failed');
+      }
+      media.add(
+        PackagedMedia(
+          contentHash: hash,
+          mediaType: raw['media_type'] as String,
+          archivePath: path,
+          fileName: 'content',
+          bytes: bytes,
+        ),
+      );
+    }
+    if ((skill.coverContentHash != null &&
+            !hashes.contains(skill.coverContentHash)) ||
+        files.keys.any(
+          (path) =>
+              !path.startsWith(kStarrySkillsPrefix) && !consumed.contains(path),
+        )) {
+      throw const FormatException('Incomplete Skill media inventory');
+    }
+    return media;
   }
 }

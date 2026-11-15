@@ -123,6 +123,7 @@ class StarryPackageExportInput {
     this.skills = const [],
     this.skillBindings = const [],
     this.acquisitionOrigins = const {},
+    this.assetAttributions = const {},
   });
 
   final Character character;
@@ -153,6 +154,7 @@ class StarryPackageExportInput {
   final List<SkillAsset> skills;
   final List<CharacterSkillBinding> skillBindings;
   final Map<String, Map<String, Object?>> acquisitionOrigins;
+  final Map<String, Map<String, Object?>> assetAttributions;
 }
 
 /// A preview image resolved to raw bytes plus its canonical extension.
@@ -180,7 +182,9 @@ class CardExportService {
     return const JsonEncoder.withIndent('  ').convert(
       _embedCharacterBook(
         draft.toCanonicalJson(),
-        embeddedWorldBook?.toCanonicalJson(),
+        embeddedWorldBook == null
+            ? null
+            : _worldbookExchangeJson(embeddedWorldBook),
       ),
     );
   }
@@ -208,7 +212,20 @@ class CardExportService {
   }
 
   String exportWorldBookJson(WorldBookDraft draft) {
-    return const JsonEncoder.withIndent('  ').convert(draft.toCanonicalJson());
+    return const JsonEncoder.withIndent(
+      '  ',
+    ).convert(_worldbookExchangeJson(draft));
+  }
+
+  Map<String, dynamic> _worldbookExchangeJson(WorldBookDraft draft) {
+    final json = draft.toCanonicalJson();
+    if (draft.author != null) {
+      json['extensions'] = {
+        ...Map<String, dynamic>.from(json['extensions'] as Map),
+        'starry_asset_attribution': draft.author!.toJson(),
+      };
+    }
+    return json;
   }
 
   /// Embeds [cardJson] as a `chara` PNG `tEXt` chunk on the first usable preview
@@ -277,6 +294,15 @@ class CardExportService {
       'package_type': kStarryCharacterPackageType,
       'package_version': kStarryCharacterPackageVersion,
       'skills': writeStarrySkills(archive, input.skills),
+      'asset_attributions': readStarryAssetAttributions(
+        input.assetAttributions,
+        resourceIds: {
+          input.character.id,
+          input.preset.id,
+          ...input.worldbooks.map((item) => item.id),
+          ...input.skills.map((item) => item.id),
+        },
+      ),
       'acquisition_origins': readStarryAcquisitionOrigins(
         input.acquisitionOrigins,
         resourceIds: {

@@ -322,7 +322,16 @@ class CardParseService {
       allowEntryCascade: _pickBool(json['allow_entry_cascade']) ?? true,
       tags: _pickList(json['tags']) ?? const <String>[],
       creatorNotes: _pickString(json, ['creator_notes']) ?? '',
-      extensions: mapOrNull(json['extensions']) ?? const <String, dynamic>{},
+      author: mapOrNull(json['extensions'])?['starry_asset_attribution'] == null
+          ? null
+          : AssetPublicationAuthor.fromJson(
+              Map<String, dynamic>.from(
+                mapOrNull(json['extensions'])!['starry_asset_attribution']
+                    as Map,
+              ),
+            ),
+      extensions: {...?mapOrNull(json['extensions'])}
+        ..remove('starry_asset_attribution'),
       entries: entries,
       createdAt: now,
       modifiedAt: now,

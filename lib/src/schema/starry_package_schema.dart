@@ -18,6 +18,28 @@ const int kStarryCharacterPackageVersion = 3;
 const String kStarrySkillPackageType = 'starry_skill';
 const String kStarryCollectionPackageType = 'starry_collection';
 
+Map<String, Map<String, Object?>> readStarryAssetAttributions(
+  Object? value, {
+  required Set<String> resourceIds,
+}) {
+  if (value == null) return const {};
+  if (value is! Map || value.length > 4096) {
+    throw const FormatException('Invalid package asset attributions');
+  }
+  final result = <String, Map<String, Object?>>{};
+  for (final entry in value.entries) {
+    if (entry.key is! String ||
+        !resourceIds.contains(entry.key) ||
+        entry.value is! Map) {
+      throw const FormatException('Invalid package asset attribution');
+    }
+    result[entry.key as String] = AssetPublicationAuthor.fromJson(
+      Map<String, dynamic>.from(entry.value as Map),
+    ).toJson();
+  }
+  return result;
+}
+
 /// Source claims travel outside editable content. Hosts retain them separately;
 /// the server verifies the owning working row before inheriting its permissions.
 Map<String, Map<String, Object?>> readStarryAcquisitionOrigins(
@@ -259,6 +281,16 @@ void validateStarryPackageGraph({
   }
 
   final skillIds = skills.map((skill) => skill.id).toSet();
+  for (final hash in {
+    for (final skill in skills)
+      if (skill.coverContentHash case final hash?) hash,
+    for (final binding in skillBindings)
+      if (binding.skillSnapshot.coverContentHash case final hash?) hash,
+  }) {
+    if (!assetIds.contains(hash)) {
+      throw const FormatException('Skill cover is not packaged');
+    }
+  }
   if (skillIds.length != skills.length) {
     throw const FormatException('Duplicate packaged skill id');
   }
