@@ -9,6 +9,7 @@ import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import '../decode/sillytavern_worldbook_dialect.dart';
 import '../schema/starry_package_schema.dart';
 import '../schema/starry_skill_archive.dart';
+import 'zip_archive_encoder.dart';
 
 /// Reason a `.starry` self-contained package cannot be exported.
 enum StarryExportPreflightIssueCode {
@@ -238,7 +239,7 @@ class CardExportService {
         preview.bytes,
       ),
     );
-    return Uint8List.fromList(ZipEncoder().encode(archive));
+    return encodeZipArchive(archive);
   }
 
   // .starry is a self-contained exchange package: every referenced payload has to
@@ -377,7 +378,7 @@ class CardExportService {
       );
     }
     _addJsonFile(archive, kStarryManifestPath, manifest);
-    return Uint8List.fromList(ZipEncoder().encode(archive));
+    return encodeZipArchive(archive);
   }
 
   /// Verifies every referenced payload actually carries bytes.

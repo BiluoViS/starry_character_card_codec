@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 
+import '../encode/zip_archive_encoder.dart';
 import 'starry_package_schema.dart';
 
 /// Index without normalizing away traversal or overwriting duplicate members.
@@ -271,7 +272,7 @@ class StarrySkillPackageCodec {
     };
     final bytes = utf8.encode(jsonEncode(manifest));
     archive.addFile(ArchiveFile(kStarryManifestPath, bytes.length, bytes));
-    return Uint8List.fromList(ZipEncoder().encode(archive));
+    return encodeZipArchive(archive);
   }
 
   SkillAsset decode(Uint8List bytes) {

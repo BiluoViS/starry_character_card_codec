@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 
+import '../encode/zip_archive_encoder.dart';
 import 'starry_package_schema.dart';
 import 'starry_skill_archive.dart';
 
@@ -138,7 +139,7 @@ class StarryCollectionPackageCodec {
         },
       ),
     });
-    return Uint8List.fromList(ZipEncoder().encode(archive));
+    return encodeZipArchive(archive);
   }
 
   StarryCollectionPackage decode(Uint8List bytes) {
