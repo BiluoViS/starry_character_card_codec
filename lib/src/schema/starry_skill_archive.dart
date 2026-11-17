@@ -317,6 +317,7 @@ class StarrySkillPackageCodec {
     final files = indexStarryArchive(bytes);
     final manifest = readStarryJson(files, kStarryManifestPath);
     if (manifest['package_type'] != kStarrySkillPackageType ||
+        manifest['package_version'] is! int ||
         manifest['package_version'] != kStarryCharacterPackageVersion) {
       throw const FormatException('Invalid skill package manifest');
     }

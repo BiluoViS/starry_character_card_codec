@@ -156,6 +156,7 @@ class StarryCollectionPackageCodec {
     final files = indexStarryArchive(bytes);
     final manifest = readStarryJson(files, kStarryManifestPath);
     if (manifest['package_type'] != kStarryCollectionPackageType ||
+        manifest['package_version'] is! int ||
         manifest['package_version'] != kStarryCharacterPackageVersion ||
         manifest['resources'] is! List ||
         manifest['media'] is! List) {

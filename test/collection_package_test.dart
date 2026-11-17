@@ -48,10 +48,51 @@ void main() {
   const codec = StarryCollectionPackageCodec();
   test('collection round trip preserves membership and real Skill files', () {
     final original = _package();
-    final decoded = codec.decode(codec.encode(original));
+    final bytes = codec.encode(original);
+    final manifest =
+        jsonDecode(
+              utf8.decode(
+                ZipDecoder()
+                        .decodeBytes(bytes)
+                        .files
+                        .firstWhere((file) => file.name == kStarryManifestPath)
+                        .content
+                    as List<int>,
+              ),
+            )
+            as Map<String, dynamic>;
+    expect(manifest['package_version'], 1);
+    final decoded = codec.decode(bytes);
     expect(decoded.collection.toJson(), original.collection.toJson());
     expect(decoded.items.single.toJson(), original.items.single.toJson());
     expect(decoded.resources.single.data, original.resources.single.data);
+  });
+  test('collection accepts only integer V1', () {
+    final files = ZipDecoder().decodeBytes(codec.encode(_package())).files;
+    final manifest =
+        jsonDecode(
+              utf8.decode(
+                files
+                        .firstWhere((file) => file.name == kStarryManifestPath)
+                        .content
+                    as List<int>,
+              ),
+            )
+            as Map<String, dynamic>;
+    for (final version in [null, 0, 2, 3, '1', 1.0, 1.5]) {
+      manifest['package_version'] = version;
+      final archive = Archive();
+      for (final file in files) {
+        if (file.name != kStarryManifestPath) archive.addFile(file);
+      }
+      final bytes = utf8.encode(jsonEncode(manifest));
+      archive.addFile(ArchiveFile(kStarryManifestPath, bytes.length, bytes));
+      expect(
+        () => codec.decode(Uint8List.fromList(ZipEncoder().encode(archive))),
+        throwsFormatException,
+        reason: 'package_version=$version',
+      );
+    }
   });
   test('collection retains distinct authors for its root and members', () {
     final original = _package();

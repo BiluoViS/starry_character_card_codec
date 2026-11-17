@@ -13,8 +13,8 @@ import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 /// Manifest `package_type` discriminator for a self-contained character package.
 const String kStarryCharacterPackageType = 'starry_character';
 
-/// Current exchange format, including multi-file skills and character bindings.
-const int kStarryCharacterPackageVersion = 3;
+/// V1 exchange format, including multi-file skills and character bindings.
+const int kStarryCharacterPackageVersion = 1;
 const String kStarrySkillPackageType = 'starry_skill';
 const String kStarryCollectionPackageType = 'starry_collection';
 

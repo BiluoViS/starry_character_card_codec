@@ -295,9 +295,9 @@ class CanonicalCharacterPackageParseService {
   }) {
     final files = indexStarryArchive(bytes);
     final manifest = _readRequiredJson(files, kStarryManifestPath);
-    final packageVersion = _readPackageVersion(manifest['package_version']);
     if (manifest['package_type'] != kStarryCharacterPackageType ||
-        packageVersion != kStarryCharacterPackageVersion) {
+        manifest['package_version'] is! int ||
+        manifest['package_version'] != kStarryCharacterPackageVersion) {
       throw const FormatException('Invalid .starry package manifest');
     }
     final skills = readStarrySkills(files, manifest['skills']);
@@ -1054,11 +1054,6 @@ class CanonicalCharacterPackageParseService {
       result[key] = mappedValue;
     }
     return result;
-  }
-
-  int _readPackageVersion(Object? value) {
-    if (value is num) return value.toInt();
-    return int.tryParse((value ?? '').toString()) ?? -1;
   }
 
   double _doubleValue(Object? value, {double fallback = 0}) {

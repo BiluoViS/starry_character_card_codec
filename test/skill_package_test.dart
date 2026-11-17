@@ -59,7 +59,7 @@ Future<Uint8List> _characterPackage({List<CharacterSkillBinding>? bindings}) {
         systemPrompt: '',
         postHistoryInstructions: '',
         creatorNotes: '',
-        characterVersion: '1',
+        characterVersion: '1.1.1-rechecked',
         tags: const [],
         isSystem: false,
         visibilityScope: 'private',
@@ -107,6 +107,19 @@ Uint8List _rewrite(
   }
   return Uint8List.fromList(ZipEncoder().encode(archive));
 }
+
+Map<String, dynamic> _manifest(Uint8List bytes) =>
+    jsonDecode(
+          utf8.decode(
+            ZipDecoder()
+                    .decodeBytes(bytes)
+                    .files
+                    .firstWhere((file) => file.name == kStarryManifestPath)
+                    .content
+                as List<int>,
+          ),
+        )
+        as Map<String, dynamic>;
 
 void main() {
   test(
@@ -250,12 +263,15 @@ void main() {
   });
 
   test(
-    'character package roundtrip preserves Skill and disabled binding',
+    'V1 character roundtrip preserves author version, Skill and disabled binding',
     () async {
-      final decoded = parse(await _characterPackage());
+      final bytes = await _characterPackage();
+      final decoded = parse(bytes);
+      expect(_manifest(bytes)['package_version'], 1);
+      expect(decoded.character.characterVersion, '1.1.1-rechecked');
       expect(decoded.skills.single.toJson(), _skill().toJson());
       expect(decoded.skillBindings.single.toJson(), _binding().toJson());
-      final zip = ZipDecoder().decodeBytes(await _characterPackage());
+      final zip = ZipDecoder().decodeBytes(bytes);
       expect(
         zip.files.map((file) => file.name),
         contains('skills/lawine-skill/SKILL.md'),
@@ -264,22 +280,12 @@ void main() {
   );
 
   test(
-    'noncurrent package versions are rejected with and without Skill content',
+    'V1 character package rejects missing Skill inventory or binding file',
     () async {
       final bytes = await _characterPackage(bindings: []);
       final archive = ZipDecoder().decodeBytes(bytes);
-      final manifest =
-          jsonDecode(
-                utf8.decode(
-                  archive.files
-                          .firstWhere((file) => file.name == 'manifest.json')
-                          .content
-                      as List<int>,
-                ),
-              )
-              as Map<String, dynamic>;
+      final manifest = _manifest(bytes);
       manifest.remove('skills');
-      manifest['package_version'] = 2;
       final old = _rewrite(
         bytes,
         remove: {
@@ -292,6 +298,10 @@ void main() {
       );
       expect(() => parse(old), throwsFormatException);
       expect(
+        () => parse(_rewrite(bytes, remove: {kStarrySkillBindingsJsonPath})),
+        throwsFormatException,
+      );
+      expect(
         () => parse(
           _rewrite(
             bytes,
@@ -302,6 +312,27 @@ void main() {
       );
     },
   );
+
+  test('character and standalone Skill accept only integer V1', () async {
+    for (final bytes in [await _characterPackage(), codec.encode(_skill())]) {
+      final manifest = _manifest(bytes);
+      expect(manifest['package_version'], 1);
+      for (final version in [null, 0, 2, 3, '1', 1.0, 1.5]) {
+        manifest['package_version'] = version;
+        final invalid = _rewrite(
+          bytes,
+          replace: {kStarryManifestPath: utf8.encode(jsonEncode(manifest))},
+        );
+        expect(
+          () => manifest['package_type'] == kStarryCharacterPackageType
+              ? parse(invalid)
+              : codec.decode(invalid),
+          throwsFormatException,
+          reason: 'package_version=$version',
+        );
+      }
+    }
+  });
 
   test('tampering, missing and unlisted Skill files are rejected', () {
     final bytes = codec.encode(_skill());
