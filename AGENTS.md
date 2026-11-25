@@ -71,9 +71,7 @@ dart test
 dart format --set-exit-if-changed .
 ```
 
-三条当前全绿(无 issue、66 用例全过、10 文件 0 changed；前提是本仓的 format 改动已提交)。
-CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
-提交前自己跑。
+验证以当前命令结果为准。GitHub Actions 已停用；本地完成格式检查。
 
 **格式相关改动必须有往返测试**:`decode(encode(x)) == x`。字节格式的缺陷
 很难靠 review 发现,只能靠往返断言。
@@ -86,4 +84,4 @@ CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
   旧文件还能不能读、新文件旧版本能不能读。
 - 不写墓碑注释,不为假想未来预埋兼容分支;**已确认的真实外部格式兼容除外**,
   保留时写清依赖谁、为什么、什么条件下可以删。
-- 不在工作区根目录 `D:\Starry-1.07` 下创建任何文件,规则见根目录 `AGENTS.md`。
+- 临时产物放系统临时目录，正式交付遵守工作区 `AGENTS.md`。

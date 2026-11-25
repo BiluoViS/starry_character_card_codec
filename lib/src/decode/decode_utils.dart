@@ -2,8 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 /// Shared, side-effect-free decode helpers used by both the canonical package
-/// parser and the draft-oriented card parser. Extracting them here removes the
-/// byte-for-byte duplication that previously lived in each service.
+/// parser and the draft-oriented card parser.
 
 /// Extracts the value of the PNG `tEXt` chunk whose keyword equals [keyword].
 ///
@@ -108,10 +107,7 @@ String extensionFromFileName(String name) {
 
 /// Legacy V1 character-card field aliases, mapped canonical -> V1 spelling.
 ///
-/// Both decode services accept these, and each used to hard-code the same five
-/// pairs inline. Keeping one table means a new alias cannot be taught to one
-/// entry point and silently missed by the other, which would make the same
-/// file parse differently depending on how it was imported.
+/// Both decode services share this alias vocabulary.
 ///
 /// Consumers differ in shape on purpose and are NOT unified here: the card
 /// parser also falls back to the top-level object (V1 files keep these fields
