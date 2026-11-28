@@ -3,6 +3,7 @@
 .packages
 build/
 pubspec.lock
+pubspec_overrides.yaml
 
 # Aime 编辑备份
 *.aime-bak

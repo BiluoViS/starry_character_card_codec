@@ -1,6 +1,6 @@
 name: starry_character_card_codec
 description: >-
-  Character-card and world-book format codec extracted from Starry (Block E).
+  Character-card and worldbook format codec for Starry.
   Converts bytes <-> domain models for the supported exchange formats
   (PNG chara chunk, CharX, JSON, and the self-contained .starry package).
   Host-agnostic: no Flutter, no Riverpod, no DB. Persistence, transactions,
@@ -20,9 +20,13 @@ dependencies:
   path: ^1.9.0
   uuid: ^4.5.1
   starry_domain_entities:
-    path: ../starry_domain_entities
+    git:
+      url: https://github.com/allenvissong-source/starry_domain_entities.git
+      ref: b53c4f1b31e2136cbd3dba78f37052a6173a3f60
   starry_prompt_compiler:
-    path: ../starry_prompt_compiler
+    git:
+      url: https://github.com/allenvissong-source/starry_prompt_compiler.git
+      ref: 81e9d0903d10fecf4eeb5d5ac42b8e248b7f52c7
 
 dev_dependencies:
   lints: ^5.1.1

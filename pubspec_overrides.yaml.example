@@ -1,0 +1,5 @@
+dependency_overrides:
+  starry_domain_entities:
+    path: ../starry_domain_entities
+  starry_prompt_compiler:
+    path: ../starry_prompt_compiler
