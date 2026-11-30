@@ -16,6 +16,8 @@
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 ```
 
+`encodeZipArchive` 在 Dart 和 Web 上写出标准 ZIP，供资源包与工作区导出共同使用。
+
 本地联调时，将依赖仓库克隆到同级目录，把 [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) 复制为 `pubspec_overrides.yaml`，再运行 `dart pub get`。覆盖文件不会提交到 Git。
 
 发布依赖变更时，按 compiler → entities → codec 的顺序发布，并将下游 Git ref 更新到已发布的依赖提交。

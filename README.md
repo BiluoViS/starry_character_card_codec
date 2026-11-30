@@ -16,6 +16,8 @@ Add this package as a Git dependency pinned to a published commit in your Dart p
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 ```
 
+`encodeZipArchive` writes standard ZIP archives on Dart and Web and is shared by package and workspace exports.
+
 For local development, clone the dependencies alongside this repository, copy [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) to `pubspec_overrides.yaml`, and run `dart pub get`. The override file is ignored by Git.
 
 When publishing dependency changes, publish compiler → entities → codec in order and update each downstream Git ref to the published dependency commit.
