@@ -1162,7 +1162,7 @@ void main() {
           'entries': <String, dynamic>{
             '4': _stEntry(
               uid: 4,
-              key: <String>['科摩斯塔', '塔'],
+              key: <String>['风切台', '塔'],
               overrides: <String, dynamic>{'comment': '世界存续的根基'},
             ),
           },
@@ -1182,13 +1182,13 @@ void main() {
         final parsed = await _parseBook(<String, dynamic>{
           'name': 'Untouched',
           'entries': <String, dynamic>{
-            '0': _stEntry(uid: 0, key: <String>['塔', '科摩斯塔']),
+            '0': _stEntry(uid: 0, key: <String>['塔', '风切台']),
           },
         });
 
         expect(parsed.warnings, hasLength(1));
         final entry = parsed.draft.entries.single;
-        expect(entry.keys, <String>['塔', '科摩斯塔']);
+        expect(entry.keys, <String>['塔', '风切台']);
         expect(entry.matchWholeWords, isFalse);
         expect(parsed.draft.entries, hasLength(1));
       });
@@ -1226,7 +1226,7 @@ void main() {
           'entries': <String, dynamic>{
             '0': _stEntry(
               uid: 0,
-              key: <String>['科摩斯塔'],
+              key: <String>['风切台'],
               overrides: <String, dynamic>{
                 'keysecondary': <String>['塔'],
               },

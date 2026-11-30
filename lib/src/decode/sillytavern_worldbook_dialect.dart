@@ -416,13 +416,13 @@ bool _hasSillyTavernEntryKey(Map<String, dynamic> source) {
 ///
 /// Chinese is written without spaces, so a key like 「塔」 matches wherever that
 /// character appears — including inside 「塔罗牌」 (tarot), which has nothing to do
-/// with the entry. Measured on the bundled Kalabiyou books, three entries recall
+/// with the entry. Measured on one bundled worldbook fixture set, three entries recall
 /// on unrelated small talk this way.
 ///
 /// Only the author knows whether that is wrong: 「塔」 may legitimately be how
 /// users refer to the tower. So this reports rather than repairs, and it does not
 /// touch `matchWholeWords` — measured, enabling that flag silences the false hits
-/// but also stops the *same entry's* multi-character keys (「科摩斯塔」, 「屏障」)
+/// but also stops the *same entry's* multi-character keys (「风切台」, 「屏障」)
 /// from matching mid-sentence, because the CJK branch effectively demands
 /// punctuation or a string boundary on both sides. Every remedy here is a
 /// trade-off the author has to pick.
