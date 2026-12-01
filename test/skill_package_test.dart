@@ -123,6 +123,34 @@ Map<String, dynamic> _manifest(Uint8List bytes) =>
 
 void main() {
   test(
+    'directory import preserves hosted and conditional metadata through package',
+    () {
+      const codec = StarrySkillPackageCodec();
+      final archive = Archive();
+      final contents = {
+        'role/SKILL.md':
+            '---\nname: role\ndescription: Role\n'
+            'eager_paths: ["core.md"]\nhosted_eager_paths: []\n'
+            'conditional_paths: {"ready":{"requires_condition":"ready","files":["branch.md"]}}\n'
+            '---\nRole',
+        'role/core.md': 'CORE',
+        'role/branch.md': 'BRANCH',
+      };
+      for (final entry in contents.entries) {
+        final bytes = utf8.encode(entry.value);
+        archive.addFile(ArchiveFile(entry.key, bytes.length, bytes));
+      }
+      final skill = codec.importFile(
+        Uint8List.fromList(ZipEncoder().encode(archive)),
+        fileName: 'role.zip',
+        id: 'role',
+      );
+      expect(skill.hostedEagerPaths, isEmpty);
+      expect(skill.conditionalPaths['ready']!.files, ['branch.md']);
+      expect(codec.decode(codec.encode(skill)).toJson(), skill.toJson());
+    },
+  );
+  test(
     'standalone cover is self-contained and rejects missing or corrupt bytes',
     () {
       const codec = StarrySkillPackageCodec();

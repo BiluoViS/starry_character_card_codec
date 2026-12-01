@@ -132,12 +132,17 @@ class CardParseService {
         'alternate_greetings',
       ]),
       systemPrompt: _readString(canonicalJson, ['data', 'system_prompt']),
+      groupOnlyGreetings: _readList(canonicalJson, [
+        'data',
+        'group_only_greetings',
+      ]),
       historyInstructions: _readString(canonicalJson, [
         'data',
         'post_history_instructions',
       ]),
       depthPrompt: _readDepthPrompt(canonicalData['depth_prompt']),
       talkativeness: parseTalkativeness(canonicalData['talkativeness']),
+      loreConditions: parseLoreConditions(canonicalData['lore_conditions']),
       creatorNotes: _readString(canonicalJson, ['data', 'creator_notes']),
       tags: _readList(canonicalJson, ['data', 'tags']),
       creatorUserId: _readString(canonicalJson, ['data', 'creator']),
@@ -216,6 +221,11 @@ class CardParseService {
     data['mes_example'] = _pickAliased(source, json, 'mes_example') ?? '';
     data['alternate_greetings'] =
         _pickList(source['alternate_greetings']) ?? const <String>[];
+    data['group_only_greetings'] =
+        _pickList(source['group_only_greetings']) ?? const <String>[];
+    if (source.containsKey('lore_conditions')) {
+      data['lore_conditions'] = source['lore_conditions'];
+    }
     data['system_prompt'] = _pickString(source, ['system_prompt']) ?? '';
     data['post_history_instructions'] =
         _pickString(source, ['post_history_instructions']) ?? '';

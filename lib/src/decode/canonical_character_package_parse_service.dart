@@ -199,6 +199,10 @@ class CanonicalCharacterPackageParseService {
               .map((item) => item.toString())
               .toList(growable: false),
       exampleMessages: (characterJson['example_messages'] ?? '').toString(),
+      groupOnlyGreetings:
+          (characterJson['group_only_greetings'] as List<dynamic>? ?? const [])
+              .map((item) => item.toString())
+              .toList(growable: false),
       systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
@@ -206,6 +210,7 @@ class CanonicalCharacterPackageParseService {
       talkativeness: parseTalkativeness(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
       characterVersion: _readCharacterVersionValue(characterJson),
+      loreConditions: parseLoreConditions(characterJson['lore_conditions']),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
           .map((item) => item.toString())
           .toList(growable: false),
@@ -405,6 +410,10 @@ class CanonicalCharacterPackageParseService {
               .map((item) => item.toString())
               .toList(growable: false),
       exampleMessages: (characterJson['example_messages'] ?? '').toString(),
+      groupOnlyGreetings:
+          (characterJson['group_only_greetings'] as List<dynamic>? ?? const [])
+              .map((item) => item.toString())
+              .toList(growable: false),
       systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
@@ -412,6 +421,7 @@ class CanonicalCharacterPackageParseService {
       talkativeness: parseTalkativeness(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
       characterVersion: _readCharacterVersionValue(characterJson),
+      loreConditions: parseLoreConditions(characterJson['lore_conditions']),
       tags: (characterJson['tags'] as List<dynamic>? ?? const [])
           .map((item) => item.toString())
           .toList(growable: false),
@@ -634,6 +644,8 @@ class CanonicalCharacterPackageParseService {
       'first_message': _aliased(source, 'first_mes'),
       'alternate_greetings':
           (source['alternate_greetings'] as List<dynamic>? ?? const []),
+      'group_only_greetings':
+          (source['group_only_greetings'] as List<dynamic>? ?? const []),
       'example_messages': _aliased(source, 'mes_example'),
       'system_prompt': (source['system_prompt'] ?? '').toString(),
       'post_history_instructions': (source['post_history_instructions'] ?? '')
@@ -642,6 +654,8 @@ class CanonicalCharacterPackageParseService {
       'talkativeness': extensions['talkativeness'] ?? source['talkativeness'],
       'creator_notes': (source['creator_notes'] ?? '').toString(),
       'character_version': (source['character_version'] ?? '').toString(),
+      if (source.containsKey('lore_conditions'))
+        'lore_conditions': source['lore_conditions'],
       'tags': (source['tags'] as List<dynamic>? ?? const []),
       if (mapOrNull(source['character_book']) != null)
         'character_book': mapOrNull(source['character_book']),
@@ -786,6 +800,11 @@ class CanonicalCharacterPackageParseService {
                 const <String, dynamic>{},
             entryScanDepth: data['scan_depth'] as int?,
             insertionOrder: data['insertion_order'] as int? ?? entry.key,
+            budgetPriority: data['budget_priority'] as int? ?? 0,
+            eligibility: data.containsKey('eligibility')
+                ? LoreEligibility.fromJson(data['eligibility'])
+                : null,
+            unitProjections: parseUnitIdentities(data['unit_projections']),
             vectorizedValue: data['vectorized']?.toString(),
             displayIndex: data['display_index'] as int? ?? 0,
             isFavorite: data['is_favorite'] as bool? ?? false,

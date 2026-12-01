@@ -18,6 +18,12 @@ import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 
 `encodeZipArchive` 在 Dart 和 Web 上写出标准 ZIP，供资源包与工作区导出共同使用。
 
+`StarrySkillPackageCodec` 导入 Skill 目录并在 `.starry` 往返中保留宿主装载元数据。Forge 路径声明在 `SKILL.md` frontmatter 中使用单行 JSON 数组或对象。
+
+CCv3 `group_only_greetings` 在角色卡及 `.starry` 导入导出中独立保留，不与备用开场白混用。
+
+`.starry` 包保留条件定义、条目资格、投射身份和固定世界书正文。通用角色卡仅内嵌无需 Starry 资格检查的条目；独立世界书导出保留全部条目。
+
 本地联调时，将依赖仓库克隆到同级目录，把 [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) 复制为 `pubspec_overrides.yaml`，再运行 `dart pub get`。覆盖文件不会提交到 Git。
 
 发布依赖变更时，按 compiler → entities → codec 的顺序发布，并将下游 Git ref 更新到已发布的依赖提交。

@@ -18,6 +18,12 @@ import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 
 `encodeZipArchive` writes standard ZIP archives on Dart and Web and is shared by package and workspace exports.
 
+`StarrySkillPackageCodec` imports Skill directories and preserves hosted loading metadata through `.starry` round trips. Forge path declarations use single-line JSON arrays or objects in `SKILL.md` frontmatter.
+
+CCv3 `group_only_greetings` is preserved through card and `.starry` imports and exports as a separate list from alternate greetings.
+
+`.starry` packages preserve lore conditions, entry qualification, projections and pinned worldbook content. Portable character cards include only embedded entries that require no Starry eligibility checks; standalone worldbook exports retain all entries.
+
 For local development, clone the dependencies alongside this repository, copy [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) to `pubspec_overrides.yaml`, and run `dart pub get`. The override file is ignored by Git.
 
 When publishing dependency changes, publish compiler → entities → codec in order and update each downstream Git ref to the published dependency commit.

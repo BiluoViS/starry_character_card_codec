@@ -184,7 +184,17 @@ class CardExportService {
         draft.toCanonicalJson(),
         embeddedWorldBook == null
             ? null
-            : _worldbookExchangeJson(embeddedWorldBook),
+            : _worldbookExchangeJson(
+                embeddedWorldBook.copyWith(
+                  entries: embeddedWorldBook.entries.where((entry) {
+                    final gate = entry.eligibility;
+                    return gate == null ||
+                        (gate.requiredConditions.isEmpty &&
+                            gate.minStage == 'default' &&
+                            gate.speakerScope.contains('*'));
+                  }).toList(),
+                ),
+              ),
       ),
     );
   }

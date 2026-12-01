@@ -185,17 +185,7 @@ class StarrySkillPackageCodec {
         bytes: bytes,
         mediaType: 'text/markdown',
       );
-      final skill = SkillAsset(
-        id: id,
-        displayName: '',
-        summary: '',
-        files: [entry],
-      );
-      skill.validateForUse();
-      return skill.copyWith(
-        displayName: skill.document!.name,
-        summary: skill.document!.description,
-      );
+      return SkillAsset.fromFiles(id: id, files: [entry]);
     }
     final files = indexStarryArchive(bytes);
     if (files.containsKey(kStarryManifestPath)) {
@@ -226,10 +216,8 @@ class StarrySkillPackageCodec {
         'skill.json is reserved for package metadata',
       );
     }
-    final skill = SkillAsset(
+    return SkillAsset.fromFiles(
       id: id,
-      displayName: '',
-      summary: '',
       files: [
         for (final entry in files.entries)
           SkillFile(
@@ -237,11 +225,6 @@ class StarrySkillPackageCodec {
             bytes: Uint8List.fromList(entry.value.content as List<int>),
           ),
       ],
-    );
-    skill.validateForUse();
-    return skill.copyWith(
-      displayName: skill.document!.name,
-      summary: skill.document!.description,
     );
   }
 

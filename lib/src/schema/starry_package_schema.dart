@@ -278,6 +278,12 @@ void validateStarryPackageGraph({
         'Worldbook binding points to missing worldbook: ${binding.worldbookId}',
       );
     }
+    final book = worldbooks.firstWhere(
+      (book) => book.id == binding.worldbookId,
+    );
+    if (!binding.matchesPinnedContent(book)) {
+      throw const FormatException('Pinned worldbook content does not match');
+    }
   }
 
   final skillIds = skills.map((skill) => skill.id).toSet();

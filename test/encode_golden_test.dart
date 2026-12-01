@@ -35,6 +35,10 @@ CharacterDraft _draft({
     personality: 'methodical',
     scenario: 'lab',
     firstMessage: 'hello',
+    groupOnlyGreetings: const ['Hello everyone.'],
+    loreConditions: const {
+      'visit': LoreConditionDefinition(label: 'Visit the harbor'),
+    },
     createdAt: ts,
     modifiedAt: ts,
     embeddedWorldBookJson: embeddedWorldBookJson,
@@ -101,6 +105,17 @@ void main() {
         clock: _frozenClock,
       ).parseCharacterFile(pngPath);
       expect(parsed.draft.name, 'Encode Golden');
+      expect(parsed.draft.groupOnlyGreetings, ['Hello everyone.']);
+      expect(parsed.draft.loreConditions['visit']?.label, 'Visit the harbor');
+      final canonical = await CanonicalCharacterPackageParseService(
+        uuid: _seededUuid(702),
+        clock: _frozenClock,
+      ).parse(pngPath);
+      expect(canonical.character.groupOnlyGreetings, ['Hello everyone.']);
+      expect(
+        canonical.character.loreConditions['visit']?.label,
+        'Visit the harbor',
+      );
       expect(parsed.draft.description, contains('characterize encode output'));
       expect(parsed.avatarBytes, isNotNull);
     });
@@ -240,6 +255,7 @@ void main() {
       );
 
       expect(parsed.worldbookBindings, hasLength(1));
+      expect(parsed.character.groupOnlyGreetings, ['Package group greeting.']);
       expect(
         parsed.worldbookBindings.single.referenceType,
         WorldbookBindingReferenceType.embedded,
@@ -286,6 +302,66 @@ void main() {
         // the key lists; confirm they arrived verbatim.
         expect(decoded.keys, <String>['canon']);
         expect(decoded.enabled, isTrue);
+      },
+    );
+
+    test(
+      'pinned revision and qualified lore survive package round trip',
+      () async {
+        final book = _packageWorldbook(
+          'pinned',
+          entries: [
+            _packageEntry(
+              worldbookId: 'pinned',
+              insertionOrder: 99,
+              budgetPriority: 80,
+            ),
+          ],
+        );
+        final now = DateTime.utc(2026);
+        final binding = CharacterWorldbookBinding(
+          id: 'pin',
+          characterId: 'char-pkg',
+          worldbookId: book.id,
+          createdAt: now,
+          updatedAt: now,
+          pinnedRevision: 'revision-a',
+          pinnedContentDigest: worldbookContentDigest(book),
+        );
+        final restored = await roundTrip([binding], [book]);
+        expect(restored.worldbookBindings.single.pinnedRevision, 'revision-a');
+        expect(
+          restored.worldbookBindings.single.matchesPinnedContent(
+            restored.worldbooks.single,
+          ),
+          isTrue,
+        );
+        expect(restored.worldbooks.single.entries.single.budgetPriority, 80);
+        expect(
+          restored
+              .worldbooks
+              .single
+              .entries
+              .single
+              .eligibility!
+              .requiredConditions,
+          ['visit'],
+        );
+        expect(
+          restored
+              .worldbooks
+              .single
+              .entries
+              .single
+              .unitProjections
+              .single
+              .unitId,
+          'curfew',
+        );
+        expect(
+          roundTrip([binding], [book.copyWith(name: 'changed')]),
+          throwsFormatException,
+        );
       },
     );
 
@@ -356,6 +432,7 @@ Character _packageCharacter() {
     scenario: '',
     firstMessage: '',
     alternateGreetings: const <String>[],
+    groupOnlyGreetings: const ['Package group greeting.'],
     exampleMessages: '',
     systemPrompt: '',
     postHistoryInstructions: '',
@@ -414,6 +491,7 @@ Worldbook _packageWorldbook(
 WorldbookEntry _packageEntry({
   required String worldbookId,
   required int insertionOrder,
+  int budgetPriority = 0,
 }) {
   final ts = DateTime.utc(2026, 1, 2, 3, 4, 5);
   return WorldbookEntry(
@@ -452,6 +530,16 @@ WorldbookEntry _packageEntry({
     characterFilter: const <String, dynamic>{},
     entryScanDepth: null,
     insertionOrder: insertionOrder,
+    budgetPriority: budgetPriority,
+    eligibility: const LoreEligibility(requiredConditions: ['visit']),
+    unitProjections: const [
+      PromptUnitIdentity(
+        assetId: 'harbor',
+        revision: 'a',
+        unitId: 'curfew',
+        scope: 'present',
+      ),
+    ],
     vectorizedValue: null,
     displayIndex: 0,
     isFavorite: false,
