@@ -7,6 +7,7 @@ import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:uuid/uuid.dart';
 
+import 'character_depth_prompt.dart';
 import 'decode_utils.dart';
 import 'sillytavern_worldbook_dialect.dart';
 
@@ -140,12 +141,13 @@ class CardParseService {
         'data',
         'post_history_instructions',
       ]),
-      depthPrompt: _readDepthPrompt(canonicalData['depth_prompt']),
+      depthPrompt: readCharacterDepthPrompt(canonicalData['depth_prompt']),
       talkativeness: parseTalkativeness(canonicalData['talkativeness']),
       loreConditions: parseLoreConditions(canonicalData['lore_conditions']),
       creatorNotes: _readString(canonicalJson, ['data', 'creator_notes']),
       tags: _readList(canonicalJson, ['data', 'tags']),
-      creatorUserId: _readString(canonicalJson, ['data', 'creator']),
+      creatorUserId: _readString(canonicalJson, ['data', 'creator_user_id']),
+      author: _readAuthor(canonicalData),
       characterVersion:
           _readString(canonicalJson, ['data', 'character_version']).isEmpty
           ? '1.0'
@@ -194,16 +196,24 @@ class CardParseService {
     );
   }
 
-  CharacterDepthPrompt? _readDepthPrompt(dynamic raw) {
-    if (raw is Map) {
-      final json = raw.cast<String, dynamic>();
-      final text = (json['text'] ?? json['prompt'] ?? '').toString().trim();
-      if (text.isEmpty) return null;
-      return CharacterDepthPrompt.fromJson(json);
+  AssetPublicationAuthor? _readAuthor(Map<String, dynamic> data) {
+    final attribution = mapOrNull(
+      data['extensions'],
+    )?['starry_asset_attribution'];
+    if (attribution != null) {
+      return AssetPublicationAuthor.fromJson(
+        Map<String, dynamic>.from(attribution as Map),
+      );
     }
-    final text = (raw ?? '').toString().trim();
-    if (text.isEmpty) return null;
-    return CharacterDepthPrompt(text: text);
+    final name = _pickString(data, ['creator']);
+    if (name == null) return null;
+    return AssetPublicationAuthor(
+      kind: 'external',
+      id: '',
+      name: name,
+      avatar: '',
+      delegated: false,
+    );
   }
 
   Map<String, dynamic> _normalizeCharacterJson(Map<String, dynamic> json) {
@@ -231,6 +241,7 @@ class CardParseService {
         _pickString(source, ['post_history_instructions']) ?? '';
     data['creator_notes'] = _pickString(source, ['creator_notes']) ?? '';
     data['tags'] = _pickList(source['tags']) ?? const <String>[];
+    data['creator_user_id'] = _pickString(source, ['creator_user_id']) ?? '';
     data['creator'] = _pickString(source, ['creator']) ?? '';
     data['character_version'] =
         _pickString(source, ['character_version']) ?? '1.0';

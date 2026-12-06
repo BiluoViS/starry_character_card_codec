@@ -20,6 +20,7 @@ class StarryCollectionPackage {
     this.media = const [],
     this.acquisitionOrigins = const {},
     this.assetAttributions = const {},
+    this.worldbookRevisions = const {},
   });
 
   final AssetCollection collection;
@@ -28,6 +29,9 @@ class StarryCollectionPackage {
   final List<PackagedMedia> media;
   final Map<String, Map<String, Object?>> acquisitionOrigins;
   final Map<String, Map<String, Object?>> assetAttributions;
+
+  /// Immutable bodies indexed by the packaged fixed binding's resource ID.
+  final Map<String, Map<String, dynamic>> worldbookRevisions;
 }
 
 class StarryCollectionResource {
@@ -77,7 +81,20 @@ class StarryCollectionPackageCodec {
     if (resources.keys.any(ids.contains)) {
       throw const FormatException('Collection identity collision');
     }
+    for (final entry in package.worldbookRevisions.entries) {
+      final body = entry.value;
+      final entries = body['entries'];
+      if (resources[entry.key]?.resourceType != 'character_worldbook_binding' ||
+          body['worldbook'] is! Map<String, dynamic> ||
+          entries is! List ||
+          entries.any((entry) => entry is! Map<String, dynamic>)) {
+        throw const FormatException('Invalid collection revision body');
+      }
+    }
   }
+
+  static String _revisionPath(String bindingId) =>
+      'worldbook_revisions/$bindingId.json';
 
   Uint8List encode(StarryCollectionPackage package) {
     _validate(package);
@@ -109,6 +126,18 @@ class StarryCollectionPackageCodec {
         'sha256': sha256.convert(bytes).toString(),
       });
     }
+    final revisions = <Map<String, dynamic>>[];
+    for (final entry in package.worldbookRevisions.entries) {
+      final path = _revisionPath(entry.key);
+      final bytes = utf8.encode(jsonEncode(entry.value));
+      archive.addFile(ArchiveFile(path, bytes.length, bytes));
+      revisions.add({
+        'binding_id': entry.key,
+        'path': path,
+        'size': bytes.length,
+        'sha256': sha256.convert(bytes).toString(),
+      });
+    }
     final media = <Map<String, dynamic>>[];
     final hashes = <String>{};
     for (final blob in package.media) {
@@ -130,6 +159,7 @@ class StarryCollectionPackageCodec {
       'package_version': kStarryCharacterPackageVersion,
       'root_collection_id': package.collection.id,
       'resources': inventory,
+      if (revisions.isNotEmpty) 'worldbook_revisions': revisions,
       'skills': writeStarrySkills(archive, skills),
       'media': media,
       'acquisition_origins': readStarryAcquisitionOrigins(
@@ -214,6 +244,26 @@ class StarryCollectionPackageCodec {
         ),
       );
     }
+    final revisions = <String, Map<String, dynamic>>{};
+    if (manifest.containsKey('worldbook_revisions')) {
+      final inventory = manifest['worldbook_revisions'];
+      if (inventory is! List || inventory.length > resources.length) {
+        throw const FormatException('Invalid collection revision inventory');
+      }
+      for (final raw in inventory) {
+        if (raw is! Map || raw['binding_id'] is! String) {
+          throw const FormatException('Invalid collection revision inventory');
+        }
+        final id = raw['binding_id'] as String;
+        final decoded = jsonDecode(
+          utf8.decode(content(raw, _revisionPath(id))),
+        );
+        if (decoded is! Map<String, dynamic> || revisions.containsKey(id)) {
+          throw const FormatException('Invalid collection revision payload');
+        }
+        revisions[id] = decoded;
+      }
+    }
     final media = <PackagedMedia>[];
     for (final raw in manifest['media'] as List) {
       if (raw is! Map ||
@@ -257,6 +307,7 @@ class StarryCollectionPackageCodec {
           .toList(),
       resources: resources,
       media: media,
+      worldbookRevisions: revisions,
       acquisitionOrigins: readStarryAcquisitionOrigins(
         manifest['acquisition_origins'],
         resourceIds: {

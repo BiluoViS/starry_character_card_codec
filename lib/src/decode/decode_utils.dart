@@ -7,13 +7,17 @@ import 'dart:typed_data';
 /// Extracts the value of the PNG `tEXt` chunk whose keyword equals [keyword].
 ///
 /// Returns the last matching chunk value, or `null` when no such chunk exists.
-/// CRC bytes are intentionally ignored (character cards in the wild frequently
-/// carry placeholder CRCs).
+/// Throws [FormatException] when a chunk's header, payload or CRC storage is
+/// truncated. CRC values are intentionally ignored (character cards in the wild
+/// frequently carry placeholder CRCs).
 String? extractPngTextChunk(Uint8List bytes, String keyword) {
   if (bytes.length < 8) return null;
   var offset = 8;
   String? matchedValue;
-  while (offset < bytes.length - 8) {
+  while (offset < bytes.length) {
+    if (bytes.length - offset < 8) {
+      throw const FormatException('Truncated PNG chunk header');
+    }
     final length =
         (bytes[offset] << 24) |
         (bytes[offset + 1] << 16) |
@@ -22,6 +26,9 @@ String? extractPngTextChunk(Uint8List bytes, String keyword) {
     offset += 4;
     final type = String.fromCharCodes(bytes.sublist(offset, offset + 4));
     offset += 4;
+    if (bytes.length - offset < 4 || length > bytes.length - offset - 4) {
+      throw const FormatException('Truncated PNG chunk payload or CRC');
+    }
     if (type == 'tEXt') {
       final dataStart = offset;
       final dataEnd = offset + length;

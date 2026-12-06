@@ -213,8 +213,9 @@ void main() {
 
     Future<ParsedCanonicalCharacterPackage> roundTrip(
       List<CharacterWorldbookBinding> bindings,
-      List<Worldbook> worldbooks,
-    ) async {
+      List<Worldbook> worldbooks, {
+      Uint8List Function(Uint8List)? rewriteArchive,
+    }) async {
       final bytes = await service.exportStarryPackage(
         StarryPackageExportInput(
           character: _packageCharacter(),
@@ -234,12 +235,63 @@ void main() {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
       final path = '${tempDir.path}/card.starry';
-      await File(path).writeAsBytes(bytes);
+      await File(path).writeAsBytes(rewriteArchive?.call(bytes) ?? bytes);
       return CanonicalCharacterPackageParseService(
         uuid: _seededUuid(811),
         clock: _frozenClock,
       ).parse(path);
     }
+
+    test(
+      'older numeric UIDs decode without reinterpreting string UIDs',
+      () async {
+        const bookId = 'legacy-uid';
+        const rawUids = [5.0, 5, '05', '5.0', 5.25];
+        const expectedUids = ['5', '5', '05', '5.0', '5.25'];
+        final book = _packageWorldbook(
+          bookId,
+          entries: [_packageEntry(worldbookId: bookId, insertionOrder: 0)],
+        );
+        final parsed = await roundTrip(
+          [
+            _binding(
+              id: 'bind-legacy',
+              worldbookId: bookId,
+              referenceType: WorldbookBindingReferenceType.embedded,
+            ),
+          ],
+          [book],
+          rewriteArchive: (bytes) {
+            final archive = ZipDecoder().decodeBytes(bytes);
+            final modified = Archive();
+            for (final file in archive.files) {
+              if (file.name != 'worldbooks/$bookId.json') {
+                modified.addFile(file);
+                continue;
+              }
+              final data = decodeJsonObject(file.content, file.name);
+              final entry = (data['entries'] as List).single as Map;
+              final patched = utf8.encode(
+                jsonEncode({
+                  ...data,
+                  'entries': [
+                    for (final uid in rawUids) {...entry, 'uid': uid},
+                  ],
+                }),
+              );
+              modified.addFile(ArchiveFile(file.name, patched.length, patched));
+            }
+            return ZipEncoder().encodeBytes(modified);
+          },
+        );
+        final entries = parsed.worldbooks.single.entries;
+        expect(entries.map((entry) => entry.entryUid), expectedUids);
+        expect(
+          entries.map((entry) => entry.id),
+          expectedUids.map((uid) => '$bookId:$uid'),
+        );
+      },
+    );
 
     test('an embedded binding survives export and import', () async {
       final book = _packageWorldbook('wb-embedded');
@@ -256,6 +308,11 @@ void main() {
 
       expect(parsed.worldbookBindings, hasLength(1));
       expect(parsed.character.groupOnlyGreetings, ['Package group greeting.']);
+      expect(parsed.character.depthPrompt?.toJson(), {
+        'text': '\n  Package depth prompt.  \n',
+        'depth': 2,
+        'role': 'user',
+      });
       expect(
         parsed.worldbookBindings.single.referenceType,
         WorldbookBindingReferenceType.embedded,
@@ -433,6 +490,11 @@ Character _packageCharacter() {
     firstMessage: '',
     alternateGreetings: const <String>[],
     groupOnlyGreetings: const ['Package group greeting.'],
+    depthPrompt: const CharacterDepthPrompt(
+      text: '\n  Package depth prompt.  \n',
+      depth: 2,
+      role: 'user',
+    ),
     exampleMessages: '',
     systemPrompt: '',
     postHistoryInstructions: '',

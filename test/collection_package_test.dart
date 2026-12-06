@@ -62,10 +62,51 @@ void main() {
             )
             as Map<String, dynamic>;
     expect(manifest['package_version'], 1);
+    expect(manifest.containsKey('worldbook_revisions'), isFalse);
     final decoded = codec.decode(bytes);
+    expect(decoded.worldbookRevisions, isEmpty);
     expect(decoded.collection.toJson(), original.collection.toJson());
     expect(decoded.items.single.toJson(), original.items.single.toJson());
     expect(decoded.resources.single.data, original.resources.single.data);
+  });
+  test('V1 revision body is inventoried and verified', () {
+    final original = _package();
+    final revision = {
+      'worldbook': {'id': 'book', 'name': 'Historical'},
+      'entries': <Map<String, dynamic>>[],
+    };
+    final bytes = codec.encode(
+      StarryCollectionPackage(
+        collection: original.collection,
+        items: original.items,
+        resources: [
+          ...original.resources,
+          const StarryCollectionResource(
+            id: 'pin',
+            resourceType: 'character_worldbook_binding',
+            data: {'id': 'pin', 'worldbook_id': 'book'},
+          ),
+        ],
+        worldbookRevisions: {'pin': revision},
+      ),
+    );
+    expect(codec.decode(bytes).worldbookRevisions, {'pin': revision});
+    const path = 'worldbook_revisions/pin.json';
+    final changed = Archive();
+    for (final file in ZipDecoder().decodeBytes(bytes)) {
+      if (file.name != path) changed.addFile(file);
+    }
+    final tampered = utf8.encode(
+      jsonEncode({
+        ...revision,
+        'worldbook': {'id': 'book', 'name': 'Unexpected'},
+      }),
+    );
+    changed.addFile(ArchiveFile(path, tampered.length, tampered));
+    expect(
+      () => codec.decode(Uint8List.fromList(ZipEncoder().encode(changed))),
+      throwsFormatException,
+    );
   });
   test('collection accepts only integer V1', () {
     final files = ZipDecoder().decodeBytes(codec.encode(_package())).files;

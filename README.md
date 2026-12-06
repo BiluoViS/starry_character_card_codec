@@ -22,6 +22,10 @@ import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 
 CCv3 `group_only_greetings` is preserved through card and `.starry` imports and exports as a separate list from alternate greetings.
 
+In JSON, PNG and CharX cards, `creator_user_id` carries the declared account identity; `creator` is a display credit, not an account ID. Structured `extensions.starry_asset_attribution` takes precedence for attribution. Cards with only a display credit remain readable and round-trip without inventing an identity. These fields are file metadata, not proof of account ownership.
+
+PNG text extraction rejects truncated chunk headers, payloads and CRC storage with `FormatException`. Placeholder CRC values remain accepted; text chunks without a keyword separator or with an empty value do not match.
+
 `.starry` packages preserve lore conditions, entry qualification, projections and pinned worldbook content. Portable character cards include only embedded entries that require no Starry eligibility checks; standalone worldbook exports retain all entries.
 
 For local development, clone the dependencies alongside this repository, copy [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) to `pubspec_overrides.yaml`, and run `dart pub get`. The override file is ignored by Git.

@@ -50,8 +50,9 @@ PNG chara chunk、CharX、JSON,以及自包含的 `.starry` 包格式。
 `talkativeness` 已收敛到 `starry_domain_entities` 的单一公开纯函数
 `parseTalkativeness`,两条解析路径(`card_parse_service` 与
 `canonical_character_package_parse_service`)都改调它,不再各自重复实现。
-`depth_prompt` 仍在两条路径里分别处理 —— 这是现在唯一仍在的重复,清理前先
-逐项确认两条路径行为一致(包括错误分支),不一致就先对齐再合并。
+`depth_prompt` 的文件解码共用 `readCharacterDepthPrompt`：接受 SillyTavern
+扩展的 `prompt` 对象、Starry 的 `text` 对象和旧卡的纯字符串；只用 trim 判空，
+不裁正文。SillyTavern 1.13.4 写卡时也保留正文，运行时才裁去首尾空白。
 
 ## 3. 可清理项
 

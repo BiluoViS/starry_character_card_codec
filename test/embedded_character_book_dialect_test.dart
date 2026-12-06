@@ -145,6 +145,19 @@ void main() {
     return entries.values.single as Map<String, dynamic>;
   }
 
+  test('embedded map export refuses to overwrite a colliding numeric UID', () {
+    final book = _book().copyWith(
+      entries: [
+        WorldInfoEntryModel.fromJson({'uid': 5, 'content': 'first'}),
+        WorldInfoEntryModel.fromJson({'uid': 5.0, 'content': 'second'}),
+      ],
+    );
+    expect(
+      () => service.exportCharacterJson(_cardDraft(), embeddedWorldBook: book),
+      throwsA(isA<SillyTavernExportException>()),
+    );
+  });
+
   test('embedded character_book emits the dialect object-map shape', () {
     final card =
         jsonDecode(

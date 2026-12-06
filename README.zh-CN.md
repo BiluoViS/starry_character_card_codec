@@ -22,6 +22,10 @@ import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 
 CCv3 `group_only_greetings` 在角色卡及 `.starry` 导入导出中独立保留，不与备用开场白混用。
 
+JSON、PNG 和 CharX 角色卡的 `creator_user_id` 保存声明的账号身份，`creator` 仅是署名，不作为账号 ID。署名优先读取结构化的 `extensions.starry_asset_attribution`。只有署名的卡片仍可读取并往返，不臆造账号身份；这些字段是文件元数据，不是账号归属证明。
+
+PNG 文本提取对截断的 chunk 头、正文和 CRC 存储区抛出 `FormatException`。仍接受占位 CRC 值；缺少关键词分隔符或值为空的文本 chunk 不匹配。
+
 `.starry` 包保留条件定义、条目资格、投射身份和固定世界书正文。通用角色卡仅内嵌无需 Starry 资格检查的条目；独立世界书导出保留全部条目。
 
 本地联调时，将依赖仓库克隆到同级目录，把 [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) 复制为 `pubspec_overrides.yaml`，再运行 `dart pub get`。覆盖文件不会提交到 Git。
