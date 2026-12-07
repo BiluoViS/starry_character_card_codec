@@ -146,7 +146,8 @@ class CardParseService {
       loreConditions: parseLoreConditions(canonicalData['lore_conditions']),
       creatorNotes: _readString(canonicalJson, ['data', 'creator_notes']),
       tags: _readList(canonicalJson, ['data', 'tags']),
-      creatorUserId: _readString(canonicalJson, ['data', 'creator']),
+      creatorUserId: _readString(canonicalJson, ['data', 'creator_user_id']),
+      author: _readAuthor(canonicalData),
       characterVersion:
           _readString(canonicalJson, ['data', 'character_version']).isEmpty
           ? '1.0'
@@ -195,6 +196,26 @@ class CardParseService {
     );
   }
 
+  AssetPublicationAuthor? _readAuthor(Map<String, dynamic> data) {
+    final attribution = mapOrNull(
+      data['extensions'],
+    )?['starry_asset_attribution'];
+    if (attribution != null) {
+      return AssetPublicationAuthor.fromJson(
+        Map<String, dynamic>.from(attribution as Map),
+      );
+    }
+    final name = _pickString(data, ['creator']);
+    if (name == null) return null;
+    return AssetPublicationAuthor(
+      kind: 'external',
+      id: '',
+      name: name,
+      avatar: '',
+      delegated: false,
+    );
+  }
+
   Map<String, dynamic> _normalizeCharacterJson(Map<String, dynamic> json) {
     final data = <String, dynamic>{};
     final source = json['data'] is Map<String, dynamic>
@@ -220,6 +241,7 @@ class CardParseService {
         _pickString(source, ['post_history_instructions']) ?? '';
     data['creator_notes'] = _pickString(source, ['creator_notes']) ?? '';
     data['tags'] = _pickList(source['tags']) ?? const <String>[];
+    data['creator_user_id'] = _pickString(source, ['creator_user_id']) ?? '';
     data['creator'] = _pickString(source, ['creator']) ?? '';
     data['character_version'] =
         _pickString(source, ['character_version']) ?? '1.0';
