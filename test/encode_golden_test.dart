@@ -256,6 +256,11 @@ void main() {
 
       expect(parsed.worldbookBindings, hasLength(1));
       expect(parsed.character.groupOnlyGreetings, ['Package group greeting.']);
+      expect(parsed.character.depthPrompt?.toJson(), {
+        'text': '\n  Package depth prompt.  \n',
+        'depth': 2,
+        'role': 'user',
+      });
       expect(
         parsed.worldbookBindings.single.referenceType,
         WorldbookBindingReferenceType.embedded,
@@ -433,6 +438,11 @@ Character _packageCharacter() {
     firstMessage: '',
     alternateGreetings: const <String>[],
     groupOnlyGreetings: const ['Package group greeting.'],
+    depthPrompt: const CharacterDepthPrompt(
+      text: '\n  Package depth prompt.  \n',
+      depth: 2,
+      role: 'user',
+    ),
     exampleMessages: '',
     systemPrompt: '',
     postHistoryInstructions: '',

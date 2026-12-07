@@ -7,6 +7,7 @@ import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:uuid/uuid.dart';
 
+import 'character_depth_prompt.dart';
 import 'decode_utils.dart';
 import 'sillytavern_worldbook_dialect.dart';
 
@@ -140,7 +141,7 @@ class CardParseService {
         'data',
         'post_history_instructions',
       ]),
-      depthPrompt: _readDepthPrompt(canonicalData['depth_prompt']),
+      depthPrompt: readCharacterDepthPrompt(canonicalData['depth_prompt']),
       talkativeness: parseTalkativeness(canonicalData['talkativeness']),
       loreConditions: parseLoreConditions(canonicalData['lore_conditions']),
       creatorNotes: _readString(canonicalJson, ['data', 'creator_notes']),
@@ -192,18 +193,6 @@ class CardParseService {
       canonicalJson: canonical,
       warnings: List<String>.unmodifiable(warnings),
     );
-  }
-
-  CharacterDepthPrompt? _readDepthPrompt(dynamic raw) {
-    if (raw is Map) {
-      final json = raw.cast<String, dynamic>();
-      final text = (json['text'] ?? json['prompt'] ?? '').toString().trim();
-      if (text.isEmpty) return null;
-      return CharacterDepthPrompt.fromJson(json);
-    }
-    final text = (raw ?? '').toString().trim();
-    if (text.isEmpty) return null;
-    return CharacterDepthPrompt(text: text);
   }
 
   Map<String, dynamic> _normalizeCharacterJson(Map<String, dynamic> json) {

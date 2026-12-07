@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import '../schema/starry_package_schema.dart';
 import '../schema/starry_skill_archive.dart';
+import 'character_depth_prompt.dart';
 import 'decode_utils.dart';
 import 'sillytavern_worldbook_dialect.dart';
 
@@ -206,7 +207,7 @@ class CanonicalCharacterPackageParseService {
       systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
-      depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
+      depthPrompt: readCharacterDepthPrompt(characterJson['depth_prompt']),
       talkativeness: parseTalkativeness(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
       characterVersion: _readCharacterVersionValue(characterJson),
@@ -417,7 +418,7 @@ class CanonicalCharacterPackageParseService {
       systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
       postHistoryInstructions:
           (characterJson['post_history_instructions'] ?? '').toString(),
-      depthPrompt: _readDepthPromptValue(characterJson['depth_prompt']),
+      depthPrompt: readCharacterDepthPrompt(characterJson['depth_prompt']),
       talkativeness: parseTalkativeness(characterJson['talkativeness']),
       creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
       characterVersion: _readCharacterVersionValue(characterJson),
@@ -1090,19 +1091,6 @@ class CanonicalCharacterPackageParseService {
     // Authorship carries provenance only; creator notes / character version are
     // part of the character card body now (see character-manifest contract).
     return (json['creator_user_id'] ?? '').toString().trim().isEmpty;
-  }
-
-  /// Reads a depth prompt from the Starry internal object shape
-  /// (`{text, depth, role}`) or the v3 file wording (`{prompt, depth, role}`).
-  CharacterDepthPrompt? _readDepthPromptValue(dynamic raw) {
-    final json = mapOrNull(raw);
-    if (json != null) {
-      final prompt = CharacterDepthPrompt.fromJson(json);
-      return prompt.text.trim().isEmpty ? null : prompt;
-    }
-    final text = (raw ?? '').toString();
-    if (text.trim().isEmpty) return null;
-    return CharacterDepthPrompt(text: text);
   }
 
   String _readCharacterVersionValue(Map<String, dynamic> json) {
