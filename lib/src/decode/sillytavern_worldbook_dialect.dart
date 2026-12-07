@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:starry_domain_entities/starry_domain_entities.dart';
+
 import 'decode_utils.dart';
 
 /// Inbound translation for SillyTavern world-book dialects.
@@ -67,8 +69,8 @@ NormalizedWorldBookEntries normalizeWorldBookEntries(Object? rawEntries) {
       // The map key IS the uid in SillyTavern's object form, so adopt it before
       // falling back to position. Adopted verbatim: a symbolic key such as
       // `"intro-a"` is as valid an identity as `"5"`.
-      if (_coerceUid(normalized['uid']) == null) {
-        final fromKey = _coerceUid(pair.key);
+      if (parseWorldInfoEntryUid(normalized['uid']) == null) {
+        final fromKey = parseWorldInfoEntryUid(pair.key);
         if (fromKey != null) normalized['uid'] = fromKey;
       }
       indexed.add(
@@ -100,7 +102,7 @@ NormalizedWorldBookEntries normalizeWorldBookEntries(Object? rawEntries) {
 List<Map<String, dynamic>> _withStableUids(List<Map<String, dynamic>> entries) {
   final used = <String>{};
   for (final entry in entries) {
-    final uid = _coerceUid(entry['uid']);
+    final uid = parseWorldInfoEntryUid(entry['uid']);
     if (uid != null) {
       entry['uid'] = uid;
       used.add(uid);
@@ -109,7 +111,7 @@ List<Map<String, dynamic>> _withStableUids(List<Map<String, dynamic>> entries) {
 
   var next = 0;
   for (final entry in entries) {
-    if (_coerceUid(entry['uid']) != null) continue;
+    if (parseWorldInfoEntryUid(entry['uid']) != null) continue;
     while (used.contains(next.toString())) {
       next++;
     }
@@ -453,7 +455,7 @@ void _warnOnBroadCjkKeys(Map<String, dynamic> entry, {List<String>? warnings}) {
 
 /// Identifies an entry in a diagnostic: its uid, plus its comment when it has one.
 String _entryLabel(Map<String, dynamic> entry) {
-  final uid = _coerceUid(entry['uid']);
+  final uid = parseWorldInfoEntryUid(entry['uid']);
   final comment = entry['comment'];
   final title = comment is String && comment.trim().isNotEmpty
       ? ' ("${comment.trim()}")'
@@ -709,6 +711,8 @@ String _budgetTierForWeight(int weight) {
 ///
 ///  * `entries` list -> object map keyed by the entry's `uid` (inverse of the
 ///    map branch of [normalizeWorldBookEntries], where the map key is the uid).
+///    A duplicate UID cannot be represented without losing an entry, so export
+///    throws [SillyTavernExportException].
 ///  * `keys` / `secondary_keys` -> `key` / `keysecondary` (inverse of
 ///    [_fallbackKeyList]).
 ///  * `disable` = `!enabled` (inverse of the decoder's `enabled = !disable`).
@@ -744,9 +748,14 @@ Map<String, dynamic> canonicalWorldBookToSillyTavernDialect(
   for (final entry in entries) {
     final raw = mapOrNull(entry);
     if (raw == null) continue;
-    final uid = _coerceUid(raw['uid']) ?? fallbackIndex.toString();
+    final uid = parseWorldInfoEntryUid(raw['uid']) ?? fallbackIndex.toString();
     fallbackIndex++;
-    dialectEntries[uid] = _dialectEntryFromCanonical(raw);
+    if (dialectEntries.containsKey(uid)) {
+      throw SillyTavernExportException(
+        message: 'Duplicate worldbook entry UID cannot be exported as a map.',
+      );
+    }
+    dialectEntries[uid] = _dialectEntryFromCanonical(raw, uid: uid);
   }
   return <String, dynamic>{...canonical, 'entries': dialectEntries};
 }
@@ -770,7 +779,7 @@ const Map<String, int> _dialectPositionCodes = <String, int>{
   'outlet': 7,
 };
 
-/// Thrown when a canonical worldbook position has no ST numeric code.
+/// Thrown when an entry identity or position cannot be represented in ST.
 final class SillyTavernExportException implements Exception {
   SillyTavernExportException({required this.message});
   final String message;
@@ -804,7 +813,10 @@ Object? _advancedValue(
   return stExtra[key];
 }
 
-Map<String, dynamic> _dialectEntryFromCanonical(Map<String, dynamic> entry) {
+Map<String, dynamic> _dialectEntryFromCanonical(
+  Map<String, dynamic> entry, {
+  required String uid,
+}) {
   final extensions =
       mapOrNull(entry['extensions']) ?? const <String, dynamic>{};
   final stExtra =
@@ -815,7 +827,7 @@ Map<String, dynamic> _dialectEntryFromCanonical(Map<String, dynamic> entry) {
       .toList(growable: false);
 
   final out = <String, dynamic>{
-    'uid': (entry['uid'] ?? '').toString(),
+    'uid': uid,
     'key': keyList(entry['keys']),
     'keysecondary': keyList(entry['secondary_keys']),
     'comment': (entry['comment'] ?? '').toString(),
@@ -980,29 +992,6 @@ int? _coerceInt(Object? value) {
   return null;
 }
 
-/// Reads an entry identity without interpreting it.
-///
-/// Returns `null` only when there is no identity to read (absent or blank), so
-/// callers can tell "author supplied nothing" from "author supplied `0`". Numbers
-/// are stringified; every other non-blank value is kept verbatim, which is what
-/// lets a symbolic uid such as `"intro-a"` survive import instead of being
-/// silently replaced by a positional one.
-String? _coerceUid(Object? value) {
-  if (value == null) return null;
-  if (value is String) {
-    final text = value.trim();
-    return text.isEmpty ? null : text;
-  }
-  if (value is int) return value.toString();
-  if (value is double) {
-    return value == value.roundToDouble()
-        ? value.round().toString()
-        : value.toString();
-  }
-  final text = value.toString().trim();
-  return text.isEmpty ? null : text;
-}
-
 bool? _coerceBool(Object? value) {
   if (value is bool) return value;
   if (value is num) return value != 0;
@@ -1021,7 +1010,8 @@ bool? _coerceBool(Object? value) {
 /// no numeric key and sort after all numeric ones, ordered among themselves by
 /// their string value, with file order as the final tie-breaker.
 _EntrySortKey _entrySortKey(Map<String, dynamic> entry, Object? mapKey) {
-  final uid = _coerceUid(entry['uid']) ?? _coerceUid(mapKey);
+  final uid =
+      parseWorldInfoEntryUid(entry['uid']) ?? parseWorldInfoEntryUid(mapKey);
   if (uid == null) return const _EntrySortKey(numeric: null, text: null);
   return _EntrySortKey(numeric: int.tryParse(uid), text: uid);
 }

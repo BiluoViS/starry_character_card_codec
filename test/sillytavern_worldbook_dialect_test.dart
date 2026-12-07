@@ -797,6 +797,46 @@ void main() {
       expect(uids[3], isNot(anyOf('0', '1')));
     });
 
+    test(
+      'numeric UID collisions reserve identities without dropping rows',
+      () async {
+        final parsed = await _parseBook({
+          'entries': [
+            {'uid': 0.0, 'content': 'whole double'},
+            {'content': 'assigned'},
+            {'uid': 0, 'content': 'integer'},
+            {'uid': '00', 'content': 'leading zero'},
+            {'uid': '0.0', 'content': 'decimal string'},
+            {'uid': 0.25, 'content': 'fraction'},
+          ],
+        });
+        final entries = parsed.draft.entries;
+        expect(entries.map((entry) => entry.uid), [
+          '0',
+          '1',
+          '0',
+          '00',
+          '0.0',
+          '0.25',
+        ]);
+        expect(entries.map((entry) => entry.content), [
+          'whole double',
+          'assigned',
+          'integer',
+          'leading zero',
+          'decimal string',
+          'fraction',
+        ]);
+        final roundTrip = await _parseWorldBookJson(
+          const CardExportService().exportWorldBookJson(parsed.draft),
+        );
+        expect(
+          roundTrip.map((entry) => entry.toJson()),
+          entries.map((entry) => entry.toJson()),
+        );
+      },
+    );
+
     test('the object-map key is adopted as the uid when absent', () async {
       // In SillyTavern's object form the map key *is* the uid; ignoring it and
       // assigning a position would renumber every entry.

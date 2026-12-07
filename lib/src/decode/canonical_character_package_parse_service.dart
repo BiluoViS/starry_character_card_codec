@@ -750,10 +750,14 @@ class CanonicalCharacterPackageParseService {
         .entries
         .map((entry) {
           final data = entry.value.cast<String, dynamic>();
+          final rawUid = data['uid'];
+          final uid = rawUid is num
+              ? parseWorldInfoEntryUid(rawUid)!
+              : '${rawUid ?? entry.key}';
           return WorldbookEntry(
-            id: '$id:${data['uid'] ?? entry.key}',
+            id: '$id:$uid',
             worldbookId: id,
-            entryUid: '${data['uid'] ?? entry.key}',
+            entryUid: uid,
             comment: (data['comment'] ?? '').toString(),
             content: (data['content'] ?? '').toString(),
             keys: (data['keys'] as List<dynamic>? ?? const [])
