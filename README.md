@@ -8,7 +8,9 @@ A Dart library for importing and exporting character cards and worldbooks. It su
 
 ## Quick start
 
-Use Dart 3.9.2 or later. Clone this repository. Dependencies use fixed Git commits recorded in `pubspec.yaml`.
+Use Dart 3.9.2 or later. Clone this repository and `starry_domain_entities`
+alongside it, then run `dart pub get`. The local dependency uses the sibling
+path declared in `pubspec.yaml`; this codec does not depend on the compiler.
 
 Add this package as a Git dependency pinned to a published commit in your Dart project, then import `CardParseService` and `CardExportService` from its public library:
 
@@ -28,9 +30,10 @@ PNG text extraction rejects truncated chunk headers, payloads and CRC storage wi
 
 `.starry` packages preserve lore conditions, entry qualification, projections and pinned worldbook content. Portable character cards include only embedded entries that require no Starry eligibility checks; standalone worldbook exports retain all entries.
 
-For local development, clone the dependencies alongside this repository, copy [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) to `pubspec_overrides.yaml`, and run `dart pub get`. The override file is ignored by Git.
-
-When publishing dependency changes, publish compiler → entities → codec in order and update each downstream Git ref to the published dependency commit.
+Publish entities before the codec. Git distribution manifests must replace
+local paths with real published commits; local verification does not update
+those release references. Parser clocks are injectable `DateTime Function()`
+callbacks, independent from the Dart execution engine.
 
 ## License
 
