@@ -12,7 +12,6 @@ import 'package:archive/archive.dart';
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 import 'package:starry_character_card_codec/src/decode/decode_utils.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
 import 'package:uuid/data.dart';
 import 'package:uuid/rng.dart';
@@ -21,7 +20,7 @@ import 'package:uuid/uuid.dart';
 Uuid _seededUuid(int seed) =>
     Uuid(goptions: GlobalOptions(MathRNG(seed: seed)));
 
-final Clock _frozenClock = FrozenClock(DateTime.utc(2024, 1, 1));
+DateTime _frozenClock() => DateTime.utc(2024, 1, 1);
 
 CharacterDraft _draft({
   Map<String, dynamic>? embeddedWorldBookJson,

@@ -11,7 +11,6 @@ import 'dart:io';
 
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
 import 'package:uuid/data.dart';
 import 'package:uuid/rng.dart';
@@ -20,7 +19,7 @@ import 'package:uuid/uuid.dart';
 Uuid _seededUuid(int seed) =>
     Uuid(goptions: GlobalOptions(MathRNG(seed: seed)));
 
-final Clock _frozenClock = FrozenClock(DateTime.utc(2024, 1, 1));
+DateTime _frozenClock() => DateTime.utc(2024, 1, 1);
 
 Future<ParsedWorldBookPackage> _parseBook(
   Map<String, dynamic> book, {
@@ -310,7 +309,7 @@ void main() {
         expect(extensions['outletName'], 'sidebar');
         expect(extensions.containsKey('st_extra'), isFalse);
 
-        // The compiler must be able to read these back through the policy layer.
+        // Canonical storage preserves the metadata consumed by execution hosts.
         final canonicalEntry = WorldbookEntry(
           id: 'wb:1',
           worldbookId: 'wb',
@@ -356,9 +355,9 @@ void main() {
           syncState: 'synced',
           localUpdatedAt: null,
         );
-        final compiled = WorldInfoEntry.fromCanonicalEntry(canonicalEntry);
-        expect(compiled.ignoreBudget, isTrue);
-        expect(compiled.outletName, 'sidebar');
+        final stored = canonicalEntry.toJson()['extensions'] as Map;
+        expect(stored['ignoreBudget'], isTrue);
+        expect(stored['outletName'], 'sidebar');
       },
     );
 
@@ -1153,9 +1152,7 @@ void main() {
         }
       });
 
-      test('the level survives into the compiler runtime policy', () async {
-        // The whole point of routing through `activationPolicy`: the compiler has
-        // to be able to read it back. `st_extra` would have been dead data.
+      test('the level survives in canonical activation metadata', () async {
         final parsed = await _parseBook(<String, dynamic>{
           'entries': <String, dynamic>{
             '1': _stEntry(
@@ -1166,10 +1163,7 @@ void main() {
           },
         });
         final model = parsed.draft.entries.single;
-        final policy = WorldInfoRuntimePolicy.fromEntryExtensions(
-          model.extensions,
-        );
-        expect(policy.activation.delayLevel, 3);
+        expect((model.extensions['activationPolicy'] as Map)['delayLevel'], 3);
       });
     });
 

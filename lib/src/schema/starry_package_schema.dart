@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 
 /// Single contract source for the `.starry` character package format.
 ///
@@ -17,6 +16,158 @@ const String kStarryCharacterPackageType = 'starry_character';
 const int kStarryCharacterPackageVersion = 1;
 const String kStarrySkillPackageType = 'starry_skill';
 const String kStarryCollectionPackageType = 'starry_collection';
+
+/// The complete character manifest contract shared by readers and writers.
+class StarryCharacterManifest {
+  const StarryCharacterManifest({
+    required this.characterId,
+    required this.presetId,
+    required this.assetIds,
+    required this.assetBlobPaths,
+    this.live2dAliasMappingIds = const [],
+    this.live2dBindingIds = const [],
+    this.layeredSpriteMappingIds = const [],
+    this.skills,
+    this.assetAttributions,
+    this.acquisitionOrigins,
+  });
+
+  factory StarryCharacterManifest.fromJson(Map<String, dynamic> json) {
+    if (json['package_type'] != kStarryCharacterPackageType ||
+        json['package_version'] != kStarryCharacterPackageVersion ||
+        json['package_version'] is! int) {
+      throw const FormatException('Invalid .starry package manifest');
+    }
+    final character = _manifestObject(json['character']);
+    final assets = _manifestObject(json['assets']);
+    final mappings = json['mappings'] == null
+        ? const <String, dynamic>{}
+        : _manifestObject(json['mappings']);
+    String identity(String key) {
+      final value = character[key];
+      if (value is! String || value.trim().isEmpty) {
+        throw const FormatException(
+          'Invalid .starry package manifest character reference',
+        );
+      }
+      return value;
+    }
+
+    if (!assets.containsKey('asset_ids') ||
+        !assets.containsKey('asset_blob_paths')) {
+      throw const FormatException(
+        'Invalid .starry package manifest assets section',
+      );
+    }
+    return StarryCharacterManifest(
+      characterId: identity('character_id'),
+      presetId: identity('preset_id'),
+      assetIds: _manifestIds(assets['asset_ids']),
+      assetBlobPaths: _manifestPaths(assets['asset_blob_paths']),
+      live2dAliasMappingIds: _manifestIds(mappings['live2d_alias_mapping_ids']),
+      live2dBindingIds: _manifestIds(mappings['live2d_binding_ids']),
+      layeredSpriteMappingIds: _manifestIds(
+        mappings['layered_sprite_mapping_ids'],
+      ),
+      skills: json['skills'],
+      assetAttributions: json['asset_attributions'],
+      acquisitionOrigins: json['acquisition_origins'],
+    );
+  }
+
+  final String characterId;
+  final String presetId;
+  final List<String> assetIds;
+  final Map<String, String> assetBlobPaths;
+  final List<String> live2dAliasMappingIds;
+  final List<String> live2dBindingIds;
+  final List<String> layeredSpriteMappingIds;
+  final Object? skills;
+  final Object? assetAttributions;
+  final Object? acquisitionOrigins;
+
+  Map<String, dynamic> toJson() => {
+    'package_type': kStarryCharacterPackageType,
+    'package_version': kStarryCharacterPackageVersion,
+    'character': {'character_id': characterId, 'preset_id': presetId},
+    'assets': {'asset_ids': assetIds, 'asset_blob_paths': assetBlobPaths},
+    'mappings': {
+      'live2d_alias_mapping_ids': live2dAliasMappingIds,
+      'live2d_binding_ids': live2dBindingIds,
+      'layered_sprite_mapping_ids': layeredSpriteMappingIds,
+    },
+    'skills': skills,
+    'asset_attributions': assetAttributions,
+    'acquisition_origins': acquisitionOrigins,
+  };
+
+  void validateReferences({
+    required String actualCharacterId,
+    required String actualPresetId,
+    required List<PackagedMedia> media,
+    required Iterable<String> aliasMappingIds,
+    required Iterable<String> bindingIds,
+    required Iterable<String> spriteMappingIds,
+  }) {
+    validateManifestCharacterIds(
+      manifestCharacterId: characterId,
+      manifestPresetId: presetId,
+      characterId: actualCharacterId,
+      presetId: actualPresetId,
+    );
+    validateManifestMedia(
+      manifestContentHashes: assetIds,
+      manifestBlobPaths: assetBlobPaths,
+      packagedMedia: media,
+    );
+    validateManifestMappingIds(
+      label: 'live2d_alias_mapping_ids',
+      manifestIds: live2dAliasMappingIds,
+      actualIds: aliasMappingIds,
+    );
+    validateManifestMappingIds(
+      label: 'live2d_binding_ids',
+      manifestIds: live2dBindingIds,
+      actualIds: bindingIds,
+    );
+    validateManifestMappingIds(
+      label: 'layered_sprite_mapping_ids',
+      manifestIds: layeredSpriteMappingIds,
+      actualIds: spriteMappingIds,
+    );
+  }
+}
+
+Map<String, dynamic> _manifestObject(Object? value) {
+  if (value is! Map) throw const FormatException('Invalid manifest object');
+  return Map<String, dynamic>.from(value);
+}
+
+List<String> _manifestIds(Object? value) {
+  if (value == null) return const [];
+  if (value is! List || value.any((id) => id is! String || id.trim().isEmpty)) {
+    throw const FormatException('Invalid manifest id list');
+  }
+  final ids = List<String>.from(value);
+  if (ids.toSet().length != ids.length) {
+    throw const FormatException('Duplicate manifest id');
+  }
+  return ids;
+}
+
+Map<String, String> _manifestPaths(Object? value) {
+  if (value is! Map ||
+      value.entries.any(
+        (entry) =>
+            entry.key is! String ||
+            entry.value is! String ||
+            (entry.key as String).trim().isEmpty ||
+            (entry.value as String).trim().isEmpty,
+      )) {
+    throw const FormatException('Invalid manifest path map');
+  }
+  return Map<String, String>.from(value);
+}
 
 Map<String, Map<String, Object?>> readStarryAssetAttributions(
   Object? value, {

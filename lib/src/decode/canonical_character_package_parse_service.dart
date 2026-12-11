@@ -6,14 +6,13 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:uuid/uuid.dart';
 
 import '../schema/starry_package_schema.dart';
 import '../schema/starry_skill_archive.dart';
 import 'character_depth_prompt.dart';
 import 'decode_utils.dart';
-import 'sillytavern_worldbook_dialect.dart';
+import 'external_character_normalization.dart';
 
 class ParsedCanonicalCharacterPackage {
   const ParsedCanonicalCharacterPackage({
@@ -46,6 +45,7 @@ class ParsedCanonicalCharacterPackage {
     this.skillBindings = const [],
     this.acquisitionOrigins = const {},
     this.assetAttributions = const {},
+    this.warnings = const <String>[],
   });
 
   final String presetId;
@@ -65,6 +65,7 @@ class ParsedCanonicalCharacterPackage {
   final List<CharacterSkillBinding> skillBindings;
   final Map<String, Map<String, Object?>> acquisitionOrigins;
   final Map<String, Map<String, Object?>> assetAttributions;
+  final List<String> warnings;
 
   /// Media physically present in the archive, addressed by content hash.
   ///
@@ -102,14 +103,16 @@ class ParsedCanonicalCharacterPackage {
 ///
 /// This is a pure "bytes -> data model" transform: it performs no persistence,
 /// no ID remapping against existing rows, and no asset writes. Time and identity
-/// are injected ([Clock], [Uuid]) so callers/tests get deterministic output.
+/// are injected (time callback and [Uuid]) for deterministic imports.
 class CanonicalCharacterPackageParseService {
-  CanonicalCharacterPackageParseService({Uuid? uuid, Clock? clock})
-    : _uuid = uuid ?? const Uuid(),
-      _clock = clock ?? const SystemClock();
+  CanonicalCharacterPackageParseService({
+    Uuid? uuid,
+    DateTime Function()? clock,
+  }) : _uuid = uuid ?? const Uuid(),
+       _clock = clock ?? DateTime.now;
 
   final Uuid _uuid;
-  final Clock _clock;
+  final DateTime Function() _clock;
 
   Future<ParsedCanonicalCharacterPackage> parse(String filePath) async {
     final file = File(filePath);
@@ -167,9 +170,13 @@ class CanonicalCharacterPackageParseService {
       throw FormatException('Unsupported import format: $filePath');
     }
 
-    final now = _clock.now();
+    final now = _clock();
     final characterId = _uuid.v4();
-    final characterJson = _normalizeLegacyCharacterJson(rawJson);
+    final warnings = <String>[];
+    final characterJson = _normalizeLegacyCharacterJson(
+      rawJson,
+      warnings: warnings,
+    );
     final authorshipJson = _normalizeLegacyAuthorshipJson(rawJson);
     final embeddedWorldbookJson = mapOrNull(characterJson['character_book']);
     final embeddedAttribution = mapOrNull(
@@ -179,44 +186,25 @@ class CanonicalCharacterPackageParseService {
         ? const <Worldbook>[]
         : <Worldbook>[
             _worldbookFromJson(
-              _translateEmbeddedWorldbookDialect(embeddedWorldbookJson),
+              embeddedWorldbookJson,
               id: _uuid.v4(),
               ownerUserId: 'local',
               now: now,
+              external: true,
             ),
           ];
 
-    final character = Character(
+    final character = Character.fromJson(
+      {
+        ...characterJson,
+        'depth_prompt': readCharacterDepthPrompt(
+          characterJson['depth_prompt'],
+        )?.toJson(),
+        'talkativeness': parseTalkativeness(characterJson['talkativeness']),
+        'character_version': _readCharacterVersionValue(characterJson),
+      },
       id: characterId,
       ownerUserId: 'local',
-      name: (characterJson['name'] ?? '').toString(),
-      nickname: (characterJson['nickname'] ?? '').toString(),
-      description: (characterJson['description'] ?? '').toString(),
-      personality: (characterJson['personality'] ?? '').toString(),
-      scenario: (characterJson['scenario'] ?? '').toString(),
-      firstMessage: (characterJson['first_message'] ?? '').toString(),
-      alternateGreetings:
-          (characterJson['alternate_greetings'] as List<dynamic>? ?? const [])
-              .map((item) => item.toString())
-              .toList(growable: false),
-      exampleMessages: (characterJson['example_messages'] ?? '').toString(),
-      groupOnlyGreetings:
-          (characterJson['group_only_greetings'] as List<dynamic>? ?? const [])
-              .map((item) => item.toString())
-              .toList(growable: false),
-      systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
-      postHistoryInstructions:
-          (characterJson['post_history_instructions'] ?? '').toString(),
-      depthPrompt: readCharacterDepthPrompt(characterJson['depth_prompt']),
-      talkativeness: parseTalkativeness(characterJson['talkativeness']),
-      creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
-      characterVersion: _readCharacterVersionValue(characterJson),
-      loreConditions: parseLoreConditions(characterJson['lore_conditions']),
-      tags: (characterJson['tags'] as List<dynamic>? ?? const [])
-          .map((item) => item.toString())
-          .toList(growable: false),
-      isSystem: false,
-      visibilityScope: 'private',
       createdAt: now,
       updatedAt: now,
     );
@@ -290,6 +278,7 @@ class CanonicalCharacterPackageParseService {
           .toList(),
       normalizedAssetsJson: const <Map<String, dynamic>>[],
       normalizedMappingsJson: const <String, dynamic>{},
+      warnings: List<String>.unmodifiable(warnings),
       avatarBytes: avatarBytes,
       avatarExtension: avatarExtension,
     );
@@ -300,13 +289,10 @@ class CanonicalCharacterPackageParseService {
     required String originalFilename,
   }) {
     final files = indexStarryArchive(bytes);
-    final manifest = _readRequiredJson(files, kStarryManifestPath);
-    if (manifest['package_type'] != kStarryCharacterPackageType ||
-        manifest['package_version'] is! int ||
-        manifest['package_version'] != kStarryCharacterPackageVersion) {
-      throw const FormatException('Invalid .starry package manifest');
-    }
-    final skills = readStarrySkills(files, manifest['skills']);
+    final manifest = StarryCharacterManifest.fromJson(
+      _readRequiredJson(files, kStarryManifestPath),
+    );
+    final skills = readStarrySkills(files, manifest.skills);
     final skillBindings =
         _readRequiredListJson(files, kStarrySkillBindingsJsonPath)
             .map((raw) {
@@ -316,24 +302,6 @@ class CanonicalCharacterPackageParseService {
               return CharacterSkillBinding.fromJson(raw);
             })
             .toList(growable: false);
-    final manifestCharacter =
-        mapOrNull(manifest['character']) ?? const <String, dynamic>{};
-    final manifestAssets = mapOrNull(manifest['assets']);
-    if (manifestAssets == null ||
-        !manifestAssets.containsKey('asset_ids') ||
-        !manifestAssets.containsKey('asset_blob_paths')) {
-      throw const FormatException(
-        'Invalid .starry package manifest assets section',
-      );
-    }
-    if ((manifestCharacter['character_id'] ?? '').toString().trim().isEmpty ||
-        (manifestCharacter['preset_id'] ?? '').toString().trim().isEmpty) {
-      throw const FormatException(
-        'Invalid .starry package manifest character reference',
-      );
-    }
-    final manifestMappings =
-        mapOrNull(manifest['mappings']) ?? const <String, dynamic>{};
     final characterJson = _readRequiredJson(files, kStarryCharacterJsonPath);
     final authorshipJson = _readOptionalJson(files, kStarryAuthorshipJsonPath);
     final presetJson = _readRequiredJson(files, kStarryPresetJsonPath);
@@ -346,9 +314,7 @@ class CanonicalCharacterPackageParseService {
             .whereType<Map<dynamic, dynamic>>()
             .map((item) => item.cast<String, dynamic>())
             .toList(growable: false);
-    final presetId = (presetJson['id'] ?? manifestCharacter['preset_id'] ?? '')
-        .toString()
-        .trim();
+    final presetId = (presetJson['id'] ?? manifest.presetId).toString().trim();
     if (presetId.isEmpty) {
       throw const FormatException('Invalid .starry package preset id');
     }
@@ -361,7 +327,7 @@ class CanonicalCharacterPackageParseService {
         .map(
           (path) => _live2dAliasMappingFromJson(
             _readRequiredJson(files, path),
-            now: _clock.now(),
+            now: _clock(),
           ),
         )
         .toList(growable: false);
@@ -374,7 +340,7 @@ class CanonicalCharacterPackageParseService {
         .map(
           (path) => _live2dBindingFromJson(
             _readRequiredJson(files, path),
-            now: _clock.now(),
+            now: _clock(),
           ),
         )
         .toList(growable: false);
@@ -387,54 +353,25 @@ class CanonicalCharacterPackageParseService {
         .map(
           (path) => _layeredSpriteMappingFromJson(
             _readRequiredJson(files, path),
-            now: _clock.now(),
+            now: _clock(),
           ),
         )
         .toList(growable: false);
 
-    final now = _clock.now();
-    final character = Character(
-      id:
-          (characterJson['id'] ??
-                  manifestCharacter['character_id'] ??
-                  _uuid.v4())
-              .toString(),
+    final now = _clock();
+    final character = Character.fromJson(
+      {
+        ...characterJson,
+        'depth_prompt': readCharacterDepthPrompt(
+          characterJson['depth_prompt'],
+        )?.toJson(),
+        'talkativeness': parseTalkativeness(characterJson['talkativeness']),
+        'character_version': _readCharacterVersionValue(characterJson),
+      },
+      id: (characterJson['id'] ?? manifest.characterId).toString(),
       ownerUserId: (characterJson['owner_user_id'] ?? 'local').toString(),
-      name: (characterJson['name'] ?? '').toString(),
-      nickname: (characterJson['nickname'] ?? '').toString(),
-      description: (characterJson['description'] ?? '').toString(),
-      personality: (characterJson['personality'] ?? '').toString(),
-      scenario: (characterJson['scenario'] ?? '').toString(),
-      firstMessage: (characterJson['first_message'] ?? '').toString(),
-      alternateGreetings:
-          (characterJson['alternate_greetings'] as List<dynamic>? ?? const [])
-              .map((item) => item.toString())
-              .toList(growable: false),
-      exampleMessages: (characterJson['example_messages'] ?? '').toString(),
-      groupOnlyGreetings:
-          (characterJson['group_only_greetings'] as List<dynamic>? ?? const [])
-              .map((item) => item.toString())
-              .toList(growable: false),
-      systemPrompt: (characterJson['system_prompt'] ?? '').toString(),
-      postHistoryInstructions:
-          (characterJson['post_history_instructions'] ?? '').toString(),
-      depthPrompt: readCharacterDepthPrompt(characterJson['depth_prompt']),
-      talkativeness: parseTalkativeness(characterJson['talkativeness']),
-      creatorNotes: (characterJson['creator_notes'] ?? '').toString(),
-      characterVersion: _readCharacterVersionValue(characterJson),
-      loreConditions: parseLoreConditions(characterJson['lore_conditions']),
-      tags: (characterJson['tags'] as List<dynamic>? ?? const [])
-          .map((item) => item.toString())
-          .toList(growable: false),
-      isSystem: characterJson['is_system'] as bool? ?? false,
-      visibilityScope: (characterJson['visibility_scope'] ?? 'private')
-          .toString(),
-      createdAt:
-          DateTime.tryParse((characterJson['created_at'] ?? '').toString()) ??
-          now,
-      updatedAt:
-          DateTime.tryParse((characterJson['updated_at'] ?? '').toString()) ??
-          now,
+      createdAt: now,
+      updatedAt: now,
     );
     final authorship =
         authorshipJson == null || _isEmptyAuthorship(authorshipJson)
@@ -502,35 +439,13 @@ class CanonicalCharacterPackageParseService {
     final worldbookBindings = worldbookBindingList
         .map(CharacterWorldbookBinding.fromJson)
         .toList(growable: false);
-    validateManifestCharacterIds(
-      manifestCharacterId: manifestCharacter['character_id']?.toString() ?? '',
-      manifestPresetId: manifestCharacter['preset_id']?.toString() ?? '',
-      characterId: character.id,
-      presetId: presetId,
-    );
-    validateManifestMedia(
-      manifestContentHashes: _readStringList(manifestAssets['asset_ids']),
-      manifestBlobPaths: _readStringMap(manifestAssets['asset_blob_paths']),
-      packagedMedia: packagedMedia,
-    );
-    validateManifestMappingIds(
-      label: 'live2d_alias_mapping_ids',
-      manifestIds: _readStringList(
-        manifestMappings['live2d_alias_mapping_ids'],
-      ),
-      actualIds: live2dAliasMappings.map((item) => item.id),
-    );
-    validateManifestMappingIds(
-      label: 'live2d_binding_ids',
-      manifestIds: _readStringList(manifestMappings['live2d_binding_ids']),
-      actualIds: live2dBindings.map((item) => item.id),
-    );
-    validateManifestMappingIds(
-      label: 'layered_sprite_mapping_ids',
-      manifestIds: _readStringList(
-        manifestMappings['layered_sprite_mapping_ids'],
-      ),
-      actualIds: layeredSpriteMappings.map((item) => item.id),
+    manifest.validateReferences(
+      actualCharacterId: character.id,
+      actualPresetId: presetId,
+      media: packagedMedia,
+      aliasMappingIds: live2dAliasMappings.map((item) => item.id),
+      bindingIds: live2dBindings.map((item) => item.id),
+      spriteMappingIds: layeredSpriteMappings.map((item) => item.id),
     );
     validateStarryPackageGraph(
       characterId: character.id,
@@ -563,7 +478,7 @@ class CanonicalCharacterPackageParseService {
       relations: relations,
       sourceFormat: 'starry',
       assetAttributions: readStarryAssetAttributions(
-        manifest['asset_attributions'],
+        manifest.assetAttributions,
         resourceIds: {
           character.id,
           presetId,
@@ -572,7 +487,7 @@ class CanonicalCharacterPackageParseService {
         },
       ),
       acquisitionOrigins: readStarryAcquisitionOrigins(
-        manifest['acquisition_origins'],
+        manifest.acquisitionOrigins,
         resourceIds: {
           character.id,
           presetId,
@@ -608,7 +523,7 @@ class CanonicalCharacterPackageParseService {
           )
           .toList(),
       normalizedMappingsJson: <String, dynamic>{
-        'manifest': manifest,
+        'manifest': manifest.toJson(),
         'relations': relationList,
         'worldbook_bindings': worldbookBindingList,
         'skills': skills.map((skill) => skill.toJson()).toList(),
@@ -627,54 +542,17 @@ class CanonicalCharacterPackageParseService {
   }
 
   Map<String, dynamic> _normalizeLegacyCharacterJson(
-    Map<String, dynamic> json,
-  ) {
-    final source = mapOrNull(json['data']) ?? json;
-    // v2/v3 file protocol edge: `talkativeness` / `depth_prompt` live under
-    // `data.extensions` in the file, while Starry keeps them as first-class
-    // character fields. Normalize to the internal wording right here so no
-    // downstream layer ever sees `extensions`.
-    final extensions =
-        mapOrNull(source['extensions']) ?? const <String, dynamic>{};
+    Map<String, dynamic> json, {
+    required List<String> warnings,
+  }) {
+    final source =
+        normalizeExternalCharacter(json, warnings: warnings)['data']
+            as Map<String, dynamic>;
     return <String, dynamic>{
-      'name': _aliased(source, 'name'),
-      'nickname': (source['nickname'] ?? '').toString(),
-      'description': _aliased(source, 'description'),
-      'personality': (source['personality'] ?? '').toString(),
-      'scenario': _aliased(source, 'scenario'),
-      'first_message': _aliased(source, 'first_mes'),
-      'alternate_greetings':
-          (source['alternate_greetings'] as List<dynamic>? ?? const []),
-      'group_only_greetings':
-          (source['group_only_greetings'] as List<dynamic>? ?? const []),
-      'example_messages': _aliased(source, 'mes_example'),
-      'system_prompt': (source['system_prompt'] ?? '').toString(),
-      'post_history_instructions': (source['post_history_instructions'] ?? '')
-          .toString(),
-      'depth_prompt': extensions['depth_prompt'] ?? source['depth_prompt'],
-      'talkativeness': extensions['talkativeness'] ?? source['talkativeness'],
-      'creator_notes': (source['creator_notes'] ?? '').toString(),
-      'character_version': (source['character_version'] ?? '').toString(),
-      if (source.containsKey('lore_conditions'))
-        'lore_conditions': source['lore_conditions'],
-      'tags': (source['tags'] as List<dynamic>? ?? const []),
-      if (mapOrNull(source['character_book']) != null)
-        'character_book': mapOrNull(source['character_book']),
+      ...source,
+      'first_message': source['first_mes'],
+      'example_messages': source['mes_example'],
     };
-  }
-
-  /// Reads a canonical field from `data`, accepting its legacy V1 spelling.
-  ///
-  /// Unlike the card parser this deliberately does NOT fall back to the
-  /// top-level object: a `.starry` package and a v2/v3 card both carry these
-  /// fields under `data`, and widening the search here would let a stray
-  /// top-level key outrank the real one. The alias vocabulary is shared via
-  /// [kV1CharacterFieldAliases] so both parsers accept the same spellings.
-  String _aliased(Map<String, dynamic> source, String canonicalKey) {
-    final alias = kV1CharacterFieldAliases[canonicalKey];
-    final value =
-        source[canonicalKey] ?? (alias == null ? null : source[alias]);
-    return (value ?? '').toString();
   }
 
   Map<String, dynamic> _normalizeLegacyAuthorshipJson(
@@ -692,156 +570,39 @@ class CanonicalCharacterPackageParseService {
     };
   }
 
-  /// Brings an embedded `character_book` into canonical shape before
-  /// [_worldbookFromJson] reads it.
-  ///
-  /// Only the character-card path needs this. A card that arrives as PNG, CharX
-  /// or bare JSON is a foreign document: its `entries` may be an object map
-  /// keyed by uid, and its entry keys may be camelCase (`selectiveLogic`,
-  /// `useProbability`, `preventRecursion`, ...). [_worldbookFromJson] reads
-  /// canonical snake_case only, so without this step every dialect-only key was
-  /// dropped and silently replaced by its default -- the entry still imported,
-  /// just stripped of its activation rules.
-  ///
-  /// When `entries` arrived in SillyTavern's object-map form the same gap was
-  /// not silent at all: [_worldbookFromJson] casts `entries` to a list, so the
-  /// import failed outright with a cast error. Normalizing here covers both
-  /// shapes.
-  ///
-  /// Deliberately NOT applied to the `.starry` package path, whose world-book
-  /// files this codec wrote itself and are canonical already. That is not merely
-  /// redundant there but wrong: [translateWorldBookEntryDialect] treats `order`
-  /// as SillyTavern injection priority and re-maps it onto `insertion_order`
-  /// negated, so running it over canonical input would invert an ordering that
-  /// was correct.
-  ///
-  /// Translation diagnostics are dropped rather than surfaced:
-  /// [ParsedCanonicalCharacterPackage] has no warnings channel, and widening a
-  /// public type is out of scope for a correctness fix.
-  Map<String, dynamic> _translateEmbeddedWorldbookDialect(
-    Map<String, dynamic> json,
-  ) {
-    final rawEntries = json['entries'];
-    final normalized = normalizeWorldBookEntries(rawEntries);
-    return <String, dynamic>{
-      ...json,
-      'entries': normalized.entries
-          .map(
-            (entry) => translateWorldBookEntryDialect(
-              entry,
-              sourceEntriesWereMap: rawEntries is Map,
-            ),
-          )
-          .toList(growable: false),
-    };
-  }
-
   Worldbook _worldbookFromJson(
     Map<String, dynamic> json, {
     required String id,
     required String ownerUserId,
     required DateTime now,
+    bool external = false,
   }) {
-    final rawEntries = (json['entries'] as List<dynamic>? ?? const <dynamic>[])
-        .whereType<Map<dynamic, dynamic>>()
-        .toList(growable: false);
-    final entries = rawEntries
-        .asMap()
-        .entries
-        .map((entry) {
-          final data = entry.value.cast<String, dynamic>();
-          final rawUid = data['uid'];
-          final uid = rawUid is num
-              ? parseWorldInfoEntryUid(rawUid)!
-              : '${rawUid ?? entry.key}';
-          return WorldbookEntry(
-            id: '$id:$uid',
-            worldbookId: id,
-            entryUid: uid,
-            comment: (data['comment'] ?? '').toString(),
-            content: (data['content'] ?? '').toString(),
-            keys: (data['keys'] as List<dynamic>? ?? const [])
-                .map((item) => item.toString())
-                .toList(growable: false),
-            secondaryKeys:
-                (data['secondary_keys'] as List<dynamic>? ?? const [])
-                    .map((item) => item.toString())
-                    .toList(growable: false),
-            enabled: data['enabled'] as bool? ?? true,
-            position: WorldInfoEntryModel.fromJson({
-              'position': data['position'],
-            }).position,
-            role: data['role'] as int? ?? 0,
-            entryOrder: data['order'] as int? ?? 0,
-            depth: data['depth'] as int? ?? 0,
-            probability: data['probability'] as int? ?? 100,
-            useProbability: data['use_probability'] as bool? ?? true,
-            sticky: data['sticky'] as int? ?? 0,
-            cooldown: data['cooldown'] as int? ?? 0,
-            delay: data['delay'] as int? ?? 0,
-            selectiveLogic: data['selective_logic'] as int? ?? 0,
-            caseSensitive: data['case_sensitive'] as bool? ?? false,
-            matchWholeWords: data['match_whole_words'] as bool? ?? false,
-            constant: data['constant'] as bool? ?? false,
-            selective: data['selective'] as bool? ?? false,
-            groupName: (data['group'] ?? '').toString(),
-            groupWeight: data['group_weight'] as int? ?? 0,
-            groupOverride: data['group_override'] as int? ?? 0,
-            useGroup: data['use_group'] as bool? ?? false,
-            useGroupScoring: data['use_group_scoring'] as bool? ?? false,
-            preventRecursion:
-                coerceBoolOrNull(data['prevent_recursion']) ?? false,
-            excludeRecursion:
-                coerceBoolOrNull(data['exclude_recursion']) ?? false,
-            // A numeric value here is SillyTavern's recursion *level*; it
-            // coerces to the boolean gate while the level itself travels in
-            // `extensions.activationPolicy.delayLevel`.
-            delayUntilRecursion:
-                coerceBoolOrNull(data['delay_until_recursion']) ?? false,
-            automationId: (data['automation_id'] ?? '').toString(),
-            addMemo: data['add_memo'] as bool? ?? false,
-            characterFilter:
-                (data['character_filter'] as Map?)?.cast<String, dynamic>() ??
-                const <String, dynamic>{},
-            entryScanDepth: data['scan_depth'] as int?,
-            insertionOrder: data['insertion_order'] as int? ?? entry.key,
-            budgetPriority: data['budget_priority'] as int? ?? 0,
-            eligibility: data.containsKey('eligibility')
-                ? LoreEligibility.fromJson(data['eligibility'])
-                : null,
-            unitProjections: parseUnitIdentities(data['unit_projections']),
-            vectorizedValue: data['vectorized']?.toString(),
-            displayIndex: data['display_index'] as int? ?? 0,
-            isFavorite: data['is_favorite'] as bool? ?? false,
-            extensions:
-                (data['extensions'] as Map?)?.cast<String, dynamic>() ??
-                const <String, dynamic>{},
-            createdAt: now,
-            updatedAt: now,
-          );
-        })
-        .toList(growable: false);
-    return Worldbook(
+    final content = <String, dynamic>{
+      ...json,
+      'extensions': {...?mapOrNull(json['extensions'])}
+        ..remove('starry_asset_attribution'),
+    };
+    if (external) {
+      return canonicalWorldbookFromDraft(
+        WorldBookDraft.fromCanonicalJson(
+          content,
+          id: id,
+          createdAt: now,
+          modifiedAt: now,
+        ),
+        ownerUserId: ownerUserId,
+        updatedAt: now,
+        localUpdatedAt: now,
+        entryId: (uid) => '$id:$uid',
+      );
+    }
+    return Worldbook.fromJson(
+      content,
       id: id,
       ownerUserId: ownerUserId,
-      name: (json['name'] ?? '').toString(),
-      description: (json['description'] ?? '').toString(),
-      scanDepth: json['scan_depth'] as int? ?? 4,
-      tokenBudget: json['token_budget'] as int?,
-      recursiveScanning: json['recursive_scanning'] as bool? ?? false,
-      maxRecursionDepth: json['max_recursion_depth'] as int? ?? 3,
-      allowEntryCascade: json['allow_entry_cascade'] as bool? ?? true,
-      tags: (json['tags'] as List<dynamic>? ?? const [])
-          .map((item) => item.toString())
-          .toList(growable: false),
-      creatorNotes: (json['creator_notes'] ?? '').toString(),
-      extensions: {...?(json['extensions'] as Map?)?.cast<String, dynamic>()}
-        ..remove('starry_asset_attribution'),
-      isSystem: false,
-      visibilityScope: 'private',
       createdAt: now,
       updatedAt: now,
-      entries: entries,
+      entryId: (uid) => '$id:$uid',
     );
   }
 
@@ -1049,35 +810,6 @@ class CanonicalCharacterPackageParseService {
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) return decoded.cast<String, dynamic>();
     return null;
-  }
-
-  List<String> _readStringList(Object? value) {
-    if (value is List<dynamic>) {
-      return value
-          .map((item) => item.toString())
-          .where((item) => item.trim().isNotEmpty)
-          .toList(growable: false);
-    }
-    if (value is List) {
-      return value
-          .cast<dynamic>()
-          .map((item) => item.toString())
-          .where((item) => item.trim().isNotEmpty)
-          .toList(growable: false);
-    }
-    return const <String>[];
-  }
-
-  Map<String, String> _readStringMap(Object? value) {
-    if (value is! Map) return const <String, String>{};
-    final result = <String, String>{};
-    for (final entry in value.entries) {
-      final key = entry.key.toString().trim();
-      final mappedValue = entry.value?.toString().trim() ?? '';
-      if (key.isEmpty || mappedValue.isEmpty) continue;
-      result[key] = mappedValue;
-    }
-    return result;
   }
 
   double _doubleValue(Object? value, {double fallback = 0}) {

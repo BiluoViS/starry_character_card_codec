@@ -14,6 +14,8 @@ library;
 
 export 'src/decode/canonical_character_package_parse_service.dart';
 export 'src/decode/card_parse_service.dart';
+export 'src/decode/sillytavern_worldbook_dialect.dart'
+    show normalizeExternalWorldInfoPosition;
 export 'src/encode/card_export_service.dart';
 export 'src/encode/zip_archive_encoder.dart' show encodeZipArchive;
 export 'src/schema/starry_package_schema.dart';

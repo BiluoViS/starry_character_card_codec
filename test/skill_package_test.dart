@@ -5,7 +5,6 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
 
 SkillAsset _skill() => SkillAsset(

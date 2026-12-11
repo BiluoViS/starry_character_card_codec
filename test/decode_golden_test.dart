@@ -5,7 +5,7 @@
 //
 // Determinism strategy:
 //   * UUIDs are seeded via `Uuid(goptions: GlobalOptions(MathRNG(seed: ...)))`.
-//   * `DateTime.now()` is now injected via `FrozenClock`, so timestamps are
+//   * `DateTime.now()` is injected via a callback, so timestamps are
 //     reproducible; we still strip timestamp keys where the surface serializes
 //     them, matching the original baseline assertions.
 import 'dart:convert';
@@ -14,7 +14,6 @@ import 'dart:typed_data';
 
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
 import 'package:uuid/data.dart';
 import 'package:uuid/rng.dart';
@@ -23,7 +22,7 @@ import 'package:uuid/uuid.dart';
 Uuid _seededUuid(int seed) =>
     Uuid(goptions: GlobalOptions(MathRNG(seed: seed)));
 
-final Clock _frozenClock = FrozenClock(DateTime.utc(2024, 1, 1));
+DateTime _frozenClock() => DateTime.utc(2024, 1, 1);
 
 /// Recursively removes volatile timestamp keys so comparisons stay
 /// deterministic across serialization surfaces.
