@@ -4,11 +4,11 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:uuid/uuid.dart';
 
 import 'character_depth_prompt.dart';
 import 'decode_utils.dart';
+import 'external_character_normalization.dart';
 import 'sillytavern_worldbook_dialect.dart';
 
 /// Result of parsing a character import file into a draft-oriented model.
@@ -19,6 +19,7 @@ class ParsedCharacterPackage {
     this.embeddedWorldBook,
     this.avatarBytes,
     this.avatarExtension,
+    this.warnings = const <String>[],
   });
 
   final CharacterDraft draft;
@@ -26,6 +27,7 @@ class ParsedCharacterPackage {
   final WorldBookDraft? embeddedWorldBook;
   final Uint8List? avatarBytes;
   final String? avatarExtension;
+  final List<String> warnings;
 }
 
 /// Result of parsing a stand-alone world book import file.
@@ -49,12 +51,12 @@ class ParsedWorldBookPackage {
 /// no transactions and no ID remapping. All non-determinism ([DateTime.now] and
 /// UUID generation) is injected so callers can pin behavior in tests.
 class CardParseService {
-  CardParseService({Uuid? uuid, Clock? clock})
+  CardParseService({Uuid? uuid, DateTime Function()? clock})
     : _uuid = uuid ?? const Uuid(),
-      _clock = clock ?? const SystemClock();
+      _clock = clock ?? DateTime.now;
 
   final Uuid _uuid;
-  final Clock _clock;
+  final DateTime Function() _clock;
 
   Future<ParsedCharacterPackage> parseCharacterFile(String filePath) async {
     final normalizedPath = filePath.trim();
@@ -107,15 +109,14 @@ class CardParseService {
       throw FormatException('Unsupported character import format: $filePath');
     }
 
-    final now = _clock.now();
+    final now = _clock();
     final characterId = _uuid.v4();
-    final canonicalJson = _normalizeCharacterJson(rawJson);
+    final warnings = <String>[];
+    final canonicalJson = _normalizeCharacterJson(rawJson, warnings: warnings);
     final canonicalData =
         mapOrNull(canonicalJson['data']) ?? const <String, dynamic>{};
     final embeddedWorldBookJson = mapOrNull(canonicalData['character_book']);
-    final embeddedWorldBook =
-        embeddedWorldBookJson == null ||
-            (embeddedWorldBookJson['entries'] as List?)?.isEmpty != false
+    final embeddedWorldBook = embeddedWorldBookJson == null
         ? null
         : _worldBookFromJson(embeddedWorldBookJson, id: _uuid.v4(), now: now);
 
@@ -163,6 +164,7 @@ class CardParseService {
       embeddedWorldBook: embeddedWorldBook,
       avatarBytes: avatarBytes,
       avatarExtension: avatarExtension,
+      warnings: List<String>.unmodifiable(warnings),
     );
   }
 
@@ -179,7 +181,7 @@ class CardParseService {
   ParsedWorldBookPackage parseWorldBookJson(String rawJson) {
     final duplicateEntryKeys = findDuplicateWorldBookEntryKeys(rawJson);
     final jsonMap = jsonDecode(rawJson) as Map<String, dynamic>;
-    final now = _clock.now();
+    final now = _clock();
     final warnings = <String>[
       if (duplicateEntryKeys.isNotEmpty)
         'World book contains duplicate entry IDs: '
@@ -216,59 +218,11 @@ class CardParseService {
     );
   }
 
-  Map<String, dynamic> _normalizeCharacterJson(Map<String, dynamic> json) {
-    final data = <String, dynamic>{};
-    final source = json['data'] is Map<String, dynamic>
-        ? (json['data'] as Map<String, dynamic>)
-        : json;
-
-    data['name'] = _pickAliased(source, json, 'name') ?? '';
-    data['nickname'] = _pickString(source, ['nickname']) ?? '';
-    data['description'] = _pickAliased(source, json, 'description') ?? '';
-    data['personality'] = _pickString(source, ['personality']) ?? '';
-    data['scenario'] = _pickAliased(source, json, 'scenario') ?? '';
-    data['first_mes'] = _pickAliased(source, json, 'first_mes') ?? '';
-    data['mes_example'] = _pickAliased(source, json, 'mes_example') ?? '';
-    data['alternate_greetings'] =
-        _pickList(source['alternate_greetings']) ?? const <String>[];
-    data['group_only_greetings'] =
-        _pickList(source['group_only_greetings']) ?? const <String>[];
-    if (source.containsKey('lore_conditions')) {
-      data['lore_conditions'] = source['lore_conditions'];
-    }
-    data['system_prompt'] = _pickString(source, ['system_prompt']) ?? '';
-    data['post_history_instructions'] =
-        _pickString(source, ['post_history_instructions']) ?? '';
-    data['creator_notes'] = _pickString(source, ['creator_notes']) ?? '';
-    data['tags'] = _pickList(source['tags']) ?? const <String>[];
-    data['creator_user_id'] = _pickString(source, ['creator_user_id']) ?? '';
-    data['creator'] = _pickString(source, ['creator']) ?? '';
-    data['character_version'] =
-        _pickString(source, ['character_version']) ?? '1.0';
-    // `data.extensions` stays on the canonical v3 image (it *is* the file
-    // protocol), but Starry's internal model no longer keeps a free-form bag:
-    // the two extension keys we own are hoisted to first-class canonical keys
-    // here so the draft can read them without touching `extensions`.
-    // Unknown third-party extension keys are intentionally not preserved into
-    // the internal model (docs/character-manifest-contract-plan.md §2.1).
-    final extensions =
-        mapOrNull(source['extensions']) ?? const <String, dynamic>{};
-    data['extensions'] = extensions;
-    final rawDepthPrompt = extensions['depth_prompt'] ?? source['depth_prompt'];
-    if (rawDepthPrompt != null) {
-      data['depth_prompt'] = rawDepthPrompt;
-    }
-    final rawTalkativeness =
-        extensions['talkativeness'] ?? source['talkativeness'];
-    if (rawTalkativeness != null) {
-      data['talkativeness'] = rawTalkativeness;
-    }
-    final characterBook = mapOrNull(source['character_book']);
-    if (characterBook != null) {
-      data['character_book'] = _normalizeWorldBookJson(characterBook);
-    }
-
-    return {'spec': 'chara_card_v3', 'spec_version': '3.0', 'data': data};
+  Map<String, dynamic> _normalizeCharacterJson(
+    Map<String, dynamic> json, {
+    required List<String> warnings,
+  }) {
+    return normalizeExternalCharacter(json, warnings: warnings);
   }
 
   /// Normalizes a world-book payload into Starry's canonical shape.
@@ -277,47 +231,12 @@ class CardParseService {
   /// SillyTavern exports (`entries` object map, camelCase keys). Dialect keys are
   /// read only as fallbacks, so canonical input is unaffected.
   ///
-  /// [warnings] collects non-fatal translation diagnostics. It is optional
-  /// because the embedded-`character_book` path has no diagnostics channel of its
-  /// own yet ([ParsedCharacterPackage] exposes no warnings); those entries are
-  /// still translated identically, their diagnostics are simply dropped rather
-  /// than widening a public type in this pass.
+  /// Both standalone and embedded imports retain non-fatal diagnostics.
   Map<String, dynamic> _normalizeWorldBookJson(
     Map<String, dynamic> json, {
     List<String>? warnings,
   }) {
-    final normalized = normalizeWorldBookEntries(json['entries']);
-    return {
-      'name': _pickString(json, ['name']) ?? '',
-      'description': _pickString(json, ['description']) ?? '',
-      'scan_depth': _pickInt(json['scan_depth']) ?? 4,
-      'token_budget': _pickInt(json['token_budget']),
-      'recursive_scanning': _pickBool(json['recursive_scanning']) ?? false,
-      // Book-level scan/cascade settings and authoring metadata. These have to be
-      // carried here as well as in `_worldBookFromJson`: this map *is* the
-      // canonical image the draft is then built from, so a key dropped here can
-      // never be recovered downstream.
-      //
-      // `max_recursion_depth` is the one with runtime teeth — it caps keyword
-      // cascading once `recursive_scanning` is on, so dropping it silently pinned
-      // every book to the default 3 no matter what the file asked for. The
-      // `.starry` package path (`canonical_character_package_parse_service.dart`)
-      // has always read all four; only this JSON path was short.
-      'max_recursion_depth': _pickInt(json['max_recursion_depth']) ?? 3,
-      'allow_entry_cascade': _pickBool(json['allow_entry_cascade']) ?? true,
-      'tags': _pickList(json['tags']) ?? const <String>[],
-      'creator_notes': _pickString(json, ['creator_notes']) ?? '',
-      'extensions': mapOrNull(json['extensions']) ?? const <String, dynamic>{},
-      'entries': normalized.entries
-          .map(
-            (entry) => translateWorldBookEntryDialect(
-              entry,
-              sourceEntriesWereMap: json['entries'] is Map,
-              warnings: warnings,
-            ),
-          )
-          .toList(),
-    };
+    return normalizeExternalWorldbook(json, warnings: warnings);
   }
 
   WorldBookDraft _worldBookFromJson(
@@ -325,24 +244,12 @@ class CardParseService {
     required String id,
     required DateTime now,
   }) {
-    final entries = (json['entries'] as List<dynamic>? ?? const [])
-        .whereType<Map<dynamic, dynamic>>()
-        .map(
-          (entry) =>
-              WorldInfoEntryModel.fromJson(entry.cast<String, dynamic>()),
-        )
-        .toList();
-    return WorldBookDraft(
+    return WorldBookDraft.fromCanonicalJson(
+      json,
       id: id,
-      name: _pickString(json, ['name']) ?? '',
-      description: _pickString(json, ['description']) ?? '',
-      scanDepth: _pickInt(json['scan_depth']) ?? 4,
-      tokenBudget: _pickInt(json['token_budget']),
-      recursiveScanning: _pickBool(json['recursive_scanning']) ?? false,
-      maxRecursionDepth: _pickInt(json['max_recursion_depth']) ?? 3,
-      allowEntryCascade: _pickBool(json['allow_entry_cascade']) ?? true,
-      tags: _pickList(json['tags']) ?? const <String>[],
-      creatorNotes: _pickString(json, ['creator_notes']) ?? '',
+      createdAt: now,
+      modifiedAt: now,
+    ).copyWith(
       author: mapOrNull(json['extensions'])?['starry_asset_attribution'] == null
           ? null
           : AssetPublicationAuthor.fromJson(
@@ -353,28 +260,7 @@ class CardParseService {
             ),
       extensions: {...?mapOrNull(json['extensions'])}
         ..remove('starry_asset_attribution'),
-      entries: entries,
-      createdAt: now,
-      modifiedAt: now,
     );
-  }
-
-  /// Reads a canonical field, accepting its legacy V1 spelling as a fallback.
-  ///
-  /// Checks `data` first and then the top-level object, because a V1 file keeps
-  /// these fields outside `data` entirely. The alias vocabulary comes from
-  /// [kV1CharacterFieldAliases] so this parser and the canonical package parser
-  /// cannot drift apart on which spellings they accept.
-  String? _pickAliased(
-    Map<String, dynamic> source,
-    Map<String, dynamic> root,
-    String canonicalKey,
-  ) {
-    final alias = kV1CharacterFieldAliases[canonicalKey];
-    final keys = alias == null
-        ? <String>[canonicalKey]
-        : <String>[canonicalKey, alias];
-    return _pickString(source, keys) ?? _pickString(root, keys);
   }
 
   String? _pickString(Map<String, dynamic> json, List<String> keys) {
@@ -385,33 +271,6 @@ class CardParseService {
       if (normalized.isNotEmpty) {
         return normalized;
       }
-    }
-    return null;
-  }
-
-  int? _pickInt(Object? value) {
-    if (value == null) return null;
-    if (value is int) return value;
-    if (value is double) return value.round();
-    return int.tryParse(value.toString());
-  }
-
-  bool? _pickBool(Object? value) {
-    if (value == null) return null;
-    if (value is bool) return value;
-    if (value is num) return value != 0;
-    final normalized = value.toString().trim().toLowerCase();
-    if (normalized == 'true' || normalized == '1') return true;
-    if (normalized == 'false' || normalized == '0') return false;
-    return null;
-  }
-
-  List<String>? _pickList(Object? value) {
-    if (value is List) {
-      return value
-          .map((e) => e.toString().trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
     }
     return null;
   }
@@ -432,9 +291,6 @@ class CardParseService {
       current = current[segment];
     }
     if (current is! List) return const <String>[];
-    return current
-        .map((e) => e.toString().trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
+    return List<String>.from(current);
   }
 }

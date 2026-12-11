@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:image/image.dart' as img;
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 
 import '../decode/sillytavern_worldbook_dialect.dart';
 import '../schema/starry_package_schema.dart';
@@ -300,11 +299,11 @@ class CardExportService {
       skillBindings: input.skillBindings,
     );
     final assetBlobPaths = <String, String>{};
-    final manifest = <String, dynamic>{
-      'package_type': kStarryCharacterPackageType,
-      'package_version': kStarryCharacterPackageVersion,
-      'skills': writeStarrySkills(archive, input.skills),
-      'asset_attributions': readStarryAssetAttributions(
+    final manifest = StarryCharacterManifest(
+      characterId: input.character.id,
+      presetId: input.preset.id,
+      skills: writeStarrySkills(archive, input.skills),
+      assetAttributions: readStarryAssetAttributions(
         input.assetAttributions,
         resourceIds: {
           input.character.id,
@@ -313,7 +312,7 @@ class CardExportService {
           ...input.skills.map((item) => item.id),
         },
       ),
-      'acquisition_origins': readStarryAcquisitionOrigins(
+      acquisitionOrigins: readStarryAcquisitionOrigins(
         input.acquisitionOrigins,
         resourceIds: {
           input.character.id,
@@ -329,28 +328,20 @@ class CardExportService {
           ...input.layeredSpriteMappings.map((item) => item.id),
         },
       ),
-      'character': <String, dynamic>{
-        'character_id': input.character.id,
-        'preset_id': input.preset.id,
-      },
-      'mappings': <String, dynamic>{
-        'live2d_alias_mapping_ids': input.live2dAliasMappings
-            .map((item) => item.id)
-            .toList(growable: false),
-        'live2d_binding_ids': input.live2dBindings
-            .map((item) => item.id)
-            .toList(growable: false),
-        'layered_sprite_mapping_ids': input.layeredSpriteMappings
-            .map((item) => item.id)
-            .toList(growable: false),
-      },
-      'assets': <String, dynamic>{
-        'asset_ids': input.media
-            .map((item) => item.contentHash)
-            .toList(growable: false),
-        'asset_blob_paths': assetBlobPaths,
-      },
-    };
+      live2dAliasMappingIds: input.live2dAliasMappings
+          .map((item) => item.id)
+          .toList(growable: false),
+      live2dBindingIds: input.live2dBindings
+          .map((item) => item.id)
+          .toList(growable: false),
+      layeredSpriteMappingIds: input.layeredSpriteMappings
+          .map((item) => item.id)
+          .toList(growable: false),
+      assetIds: input.media
+          .map((item) => item.contentHash)
+          .toList(growable: false),
+      assetBlobPaths: assetBlobPaths,
+    );
     _addJsonFile(archive, kStarryCharacterJsonPath, input.character.toJson());
     if (input.authorship != null) {
       _addJsonFile(
@@ -413,7 +404,7 @@ class CardExportService {
         mapping.toJson(),
       );
     }
-    _addJsonFile(archive, kStarryManifestPath, manifest);
+    _addJsonFile(archive, kStarryManifestPath, manifest.toJson());
     return encodeZipArchive(archive);
   }
 

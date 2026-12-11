@@ -135,6 +135,7 @@ Map<String, dynamic> translateWorldBookEntryDialect(
   List<String>? warnings,
 }) {
   final entry = Map<String, dynamic>.from(source);
+  entry['position'] = normalizeExternalWorldInfoPosition(source['position']);
   final isSillyTavernDialect =
       sourceEntriesWereMap || _hasSillyTavernEntryKey(source);
 
@@ -252,6 +253,82 @@ Map<String, dynamic> translateWorldBookEntryDialect(
   }
 
   return entry;
+}
+
+/// The file boundary accepts ST numeric positions and historical spellings.
+String normalizeExternalWorldInfoPosition(Object? raw) {
+  if (raw == null) return canonicalWorldInfoPosition(null);
+  if (raw is int) {
+    const positions = [
+      'before_char',
+      'after_char',
+      'before_author_note',
+      'after_author_note',
+      'at_depth',
+      'before_example',
+      'after_example',
+      'outlet',
+    ];
+    if (raw >= 0 && raw < positions.length) return positions[raw];
+  }
+  if (raw is String) {
+    final spelling = raw.trim().toLowerCase();
+    const aliases = {
+      'before': 'before_char',
+      'beforechardefs': 'before_char',
+      'after': 'after_char',
+      'afterchardefs': 'after_char',
+      'antop': 'before_author_note',
+      'anbottom': 'after_author_note',
+      'atdepth': 'at_depth',
+      'emtop': 'before_example',
+      'embottom': 'after_example',
+    };
+    return canonicalWorldInfoPosition(aliases[spelling] ?? spelling);
+  }
+  throw InvalidWorldInfoPositionException(rawValue: raw);
+}
+
+/// A normalized book is shared by draft and canonical character import.
+Map<String, dynamic> normalizeExternalWorldbook(
+  Map<String, dynamic> json, {
+  required List<String>? warnings,
+}) {
+  final rawEntries = json['entries'];
+  final normalized = normalizeWorldBookEntries(rawEntries);
+  int? integer(Object? value) {
+    if (value is int) return value;
+    if (value is double) {
+      if (!value.isFinite || value != value.truncateToDouble()) return null;
+      final result = value.toInt();
+      return result.toDouble() == value ? result : null;
+    }
+    return int.tryParse('$value');
+  }
+
+  return {
+    'name': (json['name'] ?? '').toString(),
+    'description': (json['description'] ?? '').toString(),
+    'scan_depth': integer(json['scan_depth']) ?? 4,
+    'token_budget': integer(json['token_budget']),
+    'recursive_scanning': coerceBoolOrNull(json['recursive_scanning']) ?? false,
+    'max_recursion_depth': integer(json['max_recursion_depth']) ?? 3,
+    'allow_entry_cascade':
+        coerceBoolOrNull(json['allow_entry_cascade']) ?? true,
+    'tags': (json['tags'] as List? ?? const [])
+        .map((item) => item.toString())
+        .toList(),
+    'creator_notes': (json['creator_notes'] ?? '').toString(),
+    'extensions': mapOrNull(json['extensions']) ?? const <String, dynamic>{},
+    'entries': [
+      for (final entry in normalized.entries)
+        translateWorldBookEntryDialect(
+          entry,
+          sourceEntriesWereMap: rawEntries is Map,
+          warnings: warnings,
+        ),
+    ],
+  };
 }
 
 /// SillyTavern entry keys that map onto canonical keys by name alone.

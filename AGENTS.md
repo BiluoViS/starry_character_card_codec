@@ -10,14 +10,12 @@ PNG chara chunk、CharX、JSON,以及自包含的 `.starry` 包格式。
 
 - **`schema/` 是 `.starry` 包契约的主真源**,`decode/` 与 `encode/` 共享它。
   改格式先改 schema,不要在两侧各写一份字段列表。
-  **一处已知例外**:manifest 的 10 个键名不在 `schema/`,两侧各写一份;
-  各 JSON 正文 encode 走 `toJson()`,decode 却是手写读取器
-  (`:460-462` 的注释自承在 "re-implement field reading")。
-  **给实体加字段会出现写侧自动带上、读侧静默丢失**——改 manifest 或实体字段时
-  务必两侧都看。
+  `StarryCharacterManifest` 统一字符包清单的读取、写入与引用集合验证。
+  Character 与 Worldbook 规范正文使用 entities 的读取器；修改资产字段时，
+  同步覆盖其 `fromJson`、`toJson` 和字段往返测试。
 - **不做持久化副作用**:解码产出模型,编码消费模型;落盘、建索引、分配 ID
   都是宿主的事。
-- 依赖方向:`starry_domain_entities` + `starry_prompt_compiler` → 本包。
+- 依赖方向:`starry_domain_entities` → 本包；不依赖 Dart 编译器。
   反向依赖禁止。
 
 ## 2. 内嵌世界书:归一化是设计,不是缺陷
@@ -33,19 +31,15 @@ PNG chara chunk、CharX、JSON,以及自包含的 `.starry` 包格式。
 (`encode/card_export_service.dart:167-177`)只被动接收调用方给的书 ——
 往返闭环跨了两个仓,不要以为在 codec 内部就能读全。
 
-**两条主解码路径都做 SillyTavern 方言转换**,不要以为内嵌路径跳过了归一化 ——
-`card_parse_service.dart` 的 `_normalizeWorldBookJson` 对两者调用同一套
-`normalizeWorldBookEntries`,**条目级翻译结果相同**
-(见 `card_parse_service.dart:264-268` 的注释)。
+两类角色解析器共用 `normalizeExternalCharacter` 与
+`normalizeExternalWorldbook`。内嵌书与独立书共用条目翻译和 warnings，
+空内嵌书也作为已提供的资产保留。显式空正文及有意义的空白不被根对象
+的 V1 字段覆盖或裁去；字段缺省才应用别名。
 
-已知的三处差异,都不是"丢字段":
-
-1. **诊断信息**:`warnings` 是可选参数,内嵌路径不传,因为
-   `ParsedCharacterPackage` 还没有 warnings 字段。丢的是翻译过程的告警。
-   要补的话是给返回类型加诊断通道,不是改翻译逻辑。
-2. **空 entries 短路**:内嵌路径对空 `entries` 额外返回 `null`(`:115-119`)。
-3. **第三条路径**:`_translateEmbeddedWorldbookDialect`(`:638-654`)书级字段
-   原样透传,容错落在下游裸 `as int?` 上,与 `_pickInt` 不等价。
+外部 ST 数字位置、历史别名及大小写空白变体在文件边界归一化。
+`.starry` 使用规范资产读取器，位置只接受八种精确拼写；不能再次执行
+ST `order` 的方向转换。数字 ID、vectorized 原始形状、outlet 和未知
+扩展通过实体转换保全，不把 UUID 行 ID 当成外部数字 ID。
 
 `talkativeness` 已收敛到 `starry_domain_entities` 的单一公开纯函数
 `parseTalkativeness`,两条解析路径(`card_parse_service` 与
@@ -61,8 +55,7 @@ PNG chara chunk、CharX、JSON,以及自包含的 `.starry` 包格式。
   已从公共 barrel 移除导出(跨七仓确认无包外调用方)。它们仍为 `src/decode/`
   内跨文件共享,故不加前导下划线(Dart library 私有会破坏包内跨文件引用);
   测试经 `package:.../src/decode/decode_utils.dart` 直接导入。
-  (注意:`position` 解析在整条链路上有四套互不等价的实现,
-  详见 `starry_domain_entities/AGENTS.md` 第 2 节——动它之前先读那一节。)
+  规范位置规则见 `starry_domain_entities/AGENTS.md` 第 2 节。
 
 ## 4. 验证
 

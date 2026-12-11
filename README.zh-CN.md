@@ -8,7 +8,9 @@
 
 ## 快速开始
 
-使用 Dart 3.9.2 或更新版本。克隆本仓库。依赖固定到 `pubspec.yaml` 中记录的 Git 提交。
+使用 Dart 3.9.2 或更新版本。将本仓库与 `starry_domain_entities` 放在同级目录，
+运行 `dart pub get`。本地依赖使用 `pubspec.yaml` 声明的兄弟路径，
+编解码不依赖提示词编译器。
 
 将本仓库添加为 Dart 项目的 Git 依赖，固定到已发布提交后，通过公共入口使用 `CardParseService` 和 `CardExportService`：
 
@@ -28,9 +30,9 @@ PNG 文本提取对截断的 chunk 头、正文和 CRC 存储区抛出 `FormatEx
 
 `.starry` 包保留条件定义、条目资格、投射身份和固定世界书正文。通用角色卡仅内嵌无需 Starry 资格检查的条目；独立世界书导出保留全部条目。
 
-本地联调时，将依赖仓库克隆到同级目录，把 [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) 复制为 `pubspec_overrides.yaml`，再运行 `dart pub get`。覆盖文件不会提交到 Git。
-
-发布依赖变更时，按 compiler → entities → codec 的顺序发布，并将下游 Git ref 更新到已发布的依赖提交。
+先发布领域实体，再发布编解码。Git 分发清单必须将本地路径替换为真实已发布提交；
+本地验证不会自动更新发布引用。解析器时间源为可注入的 `DateTime Function()`，
+不再依赖 Dart 执行引擎的时钟接口。
 
 ## 许可证
 

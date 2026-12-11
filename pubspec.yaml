@@ -20,13 +20,7 @@ dependencies:
   path: ^1.9.0
   uuid: ^4.5.1
   starry_domain_entities:
-    git:
-      url: https://github.com/BiluoViS/starry_domain_entities.git
-      ref: c136a70e4f405032d4268a50a843cb4e5cf1e41d
-  starry_prompt_compiler:
-    git:
-      url: https://github.com/BiluoViS/starry_prompt_compiler.git
-      ref: 97e108f3efd6f48bb880e06902f31bff9480dc79
+    path: ../starry_domain_entities
 
 dev_dependencies:
   lints: ^5.1.1
