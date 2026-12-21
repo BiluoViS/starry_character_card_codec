@@ -5,25 +5,13 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 
+import '../decode/bounded_exchange_input.dart';
 import '../encode/zip_archive_encoder.dart';
 import 'starry_package_schema.dart';
 
 /// Index without normalizing away traversal or overwriting duplicate members.
-Map<String, ArchiveFile> indexStarryArchive(Uint8List bytes) {
-  final files = <String, ArchiveFile>{};
-  final names = <String>{};
-  for (final file in ZipDecoder().decodeBytes(bytes)) {
-    final path = file.isFile
-        ? file.name
-        : file.name.replaceFirst(RegExp(r'/$'), '');
-    validateSkillPath(path);
-    if (!names.add(path.toLowerCase())) {
-      throw const FormatException('Duplicate .starry archive member');
-    }
-    if (file.isFile) files[path] = file;
-  }
-  return files;
-}
+Map<String, ArchiveFile> indexStarryArchive(Uint8List bytes) =>
+    boundedExchangeArchive(bytes);
 
 Map<String, dynamic> readStarryJson(
   Map<String, ArchiveFile> files,
@@ -31,7 +19,7 @@ Map<String, dynamic> readStarryJson(
 ) {
   final file = files[path];
   if (file == null) throw FormatException('Missing .starry file: $path');
-  final json = jsonDecode(utf8.decode(file.content as List<int>));
+  final json = boundedExchangeJson(file.content);
   if (json is! Map<String, dynamic>) {
     throw FormatException('Expected JSON object: $path');
   }

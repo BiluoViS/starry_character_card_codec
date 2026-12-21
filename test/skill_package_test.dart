@@ -233,6 +233,10 @@ void main() {
       },
     };
     final bytes = codec.encode(_skill(), acquisitionOrigins: origins);
+    expect(probeExchangeAsset(bytes), (
+      kind: ExchangeAssetKind.skill,
+      container: ExchangeContainer.starry,
+    ));
     expect(codec.acquisitionOrigins(bytes), origins);
     expect(codec.decode(bytes).toJson(), _skill().toJson());
     expect(
@@ -294,6 +298,10 @@ void main() {
     () async {
       final bytes = await _characterPackage();
       final decoded = parse(bytes);
+      expect(probeExchangeAsset(bytes), (
+        kind: ExchangeAssetKind.character,
+        container: ExchangeContainer.starry,
+      ));
       expect(_manifest(bytes)['package_version'], 1);
       expect(decoded.character.characterVersion, '1.1.1-rechecked');
       expect(decoded.skills.single.toJson(), _skill().toJson());

@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
+import 'bounded_exchange_file.dart';
+import 'bounded_exchange_input.dart';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -70,18 +71,17 @@ class CardParseService {
     String? avatarExtension;
 
     if (lowerPath.endsWith('.png')) {
-      final bytes = await File(normalizedPath).readAsBytes();
+      final bytes = await readBoundedExchangeFile(normalizedPath);
       final encoded = extractPngTextChunk(bytes, 'chara');
       if (encoded == null || encoded.isEmpty) {
         throw const FormatException('No character data found in PNG');
       }
-      final decoded = utf8.decode(base64Decode(encoded));
-      rawJson = jsonDecode(decoded) as Map<String, dynamic>;
+      rawJson = decodeJsonObject(boundedExchangeBase64(encoded), 'PNG character');
       avatarBytes = bytes;
       avatarExtension = '.png';
     } else if (lowerPath.endsWith('.charx')) {
-      final bytes = await File(normalizedPath).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final bytes = await readBoundedExchangeFile(normalizedPath);
+      final archive = boundedExchangeArchive(bytes).values;
       ArchiveFile? cardFile;
       ArchiveFile? avatarFile;
       for (final file in archive) {
@@ -94,17 +94,16 @@ class CardParseService {
       if (cardFile == null) {
         throw const FormatException('No card.json found in CharX archive');
       }
-      rawJson =
-          jsonDecode(utf8.decode(cardFile.content as List<int>))
-              as Map<String, dynamic>;
+      rawJson = decodeJsonObject(cardFile.content, 'CharX card.json');
       if (avatarFile != null) {
         avatarBytes = Uint8List.fromList(avatarFile.content as List<int>);
         avatarExtension = extensionFromFileName(avatarFile.name);
       }
     } else if (lowerPath.endsWith('.json')) {
-      rawJson =
-          jsonDecode(await File(normalizedPath).readAsString())
-              as Map<String, dynamic>;
+      rawJson = decodeJsonObject(
+        await readBoundedExchangeFile(normalizedPath),
+        'JSON card',
+      );
     } else {
       throw FormatException('Unsupported character import format: $filePath');
     }
@@ -173,14 +172,15 @@ class CardParseService {
     if (!normalizedPath.toLowerCase().endsWith('.json')) {
       throw const FormatException('Only JSON world books are supported');
     }
-    final rawJson = await File(normalizedPath).readAsString();
+    final rawJson = utf8.decode(await readBoundedExchangeFile(normalizedPath));
     return parseWorldBookJson(rawJson);
   }
 
   /// Parses uploaded or browser-picked JSON without a filesystem dependency.
   ParsedWorldBookPackage parseWorldBookJson(String rawJson) {
+    const ExchangeLimits().source(rawJson.length);
+    final jsonMap = decodeJsonObject(utf8.encode(rawJson), 'worldbook');
     final duplicateEntryKeys = findDuplicateWorldBookEntryKeys(rawJson);
-    final jsonMap = jsonDecode(rawJson) as Map<String, dynamic>;
     final now = _clock();
     final warnings = <String>[
       if (duplicateEntryKeys.isNotEmpty)

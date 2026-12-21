@@ -1,12 +1,14 @@
-import 'dart:convert';
 import 'dart:typed_data';
+
+import 'bounded_exchange_input.dart';
 
 /// Shared, side-effect-free decode helpers used by both the canonical package
 /// parser and the draft-oriented card parser.
 
 /// Extracts the value of the PNG `tEXt` chunk whose keyword equals [keyword].
 ///
-/// Returns the last matching chunk value, or `null` when no such chunk exists.
+/// Returns the unique nonempty value, or `null` when no such chunk exists.
+/// Multiple nonempty matches have no safe implicit winner.
 /// Throws [FormatException] when a chunk's header, payload or CRC storage is
 /// truncated. CRC values are intentionally ignored (character cards in the wild
 /// frequently carry placeholder CRCs).
@@ -32,14 +34,18 @@ String? extractPngTextChunk(Uint8List bytes, String keyword) {
     if (type == 'tEXt') {
       final dataStart = offset;
       final dataEnd = offset + length;
-      var keywordEnd = dataStart;
-      while (keywordEnd < dataEnd && bytes[keywordEnd] != 0) {
-        keywordEnd++;
+      final keywordEnd = dataStart + keyword.length;
+      var matches = keywordEnd + 1 < dataEnd && bytes[keywordEnd] == 0;
+      for (var n = 0; matches && n < keyword.length; n++) {
+        matches = bytes[dataStart + n] == keyword.codeUnitAt(n);
       }
-      final chunkKeyword = String.fromCharCodes(
-        bytes.sublist(dataStart, keywordEnd),
-      );
-      if (chunkKeyword == keyword && keywordEnd + 1 < dataEnd) {
+      if (matches) {
+        if (matchedValue != null) {
+          throw const FormatException('Ambiguous PNG character metadata');
+        }
+        if (dataEnd - keywordEnd - 1 > const ExchangeLimits().maxStringBytes) {
+          throw const FormatException('PNG metadata exceeds its byte budget');
+        }
         matchedValue = String.fromCharCodes(
           bytes.sublist(keywordEnd + 1, dataEnd),
         );
@@ -53,7 +59,7 @@ String? extractPngTextChunk(Uint8List bytes, String keyword) {
 /// Decodes [utf8Bytes] as a JSON object, throwing [FormatException] with a
 /// [context] label when the payload is not a JSON object.
 Map<String, dynamic> decodeJsonObject(List<int> utf8Bytes, String context) {
-  final decoded = jsonDecode(utf8.decode(utf8Bytes));
+  final decoded = boundedExchangeJson(utf8Bytes);
   if (decoded is Map<String, dynamic>) return decoded;
   if (decoded is Map) return decoded.cast<String, dynamic>();
   throw FormatException('Invalid JSON object in $context');

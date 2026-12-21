@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 import '../encode/zip_archive_encoder.dart';
+import '../decode/bounded_exchange_input.dart';
 import 'starry_package_schema.dart';
 import 'starry_skill_archive.dart';
 
@@ -221,8 +222,8 @@ class StarryCollectionPackageCodec {
           raw['resource_type'] is! String) {
         throw const FormatException('Invalid collection inventory');
       }
-      final decoded = jsonDecode(
-        utf8.decode(content(raw, 'resources/${raw['id']}.json')),
+      final decoded = boundedExchangeJson(
+        content(raw, 'resources/${raw['id']}.json'),
       );
       if (decoded is! Map<String, dynamic> || raw['resource_type'] == 'skill') {
         throw const FormatException('Invalid collection payload');
@@ -255,9 +256,7 @@ class StarryCollectionPackageCodec {
           throw const FormatException('Invalid collection revision inventory');
         }
         final id = raw['binding_id'] as String;
-        final decoded = jsonDecode(
-          utf8.decode(content(raw, _revisionPath(id))),
-        );
+        final decoded = boundedExchangeJson(content(raw, _revisionPath(id)));
         if (decoded is! Map<String, dynamic> || revisions.containsKey(id)) {
           throw const FormatException('Invalid collection revision payload');
         }
