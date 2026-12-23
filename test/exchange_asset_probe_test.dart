@@ -22,6 +22,17 @@ Uint8List _zip(Map<String, Uint8List> members) {
 
 void main() {
   test(
+    'repetitive export round trips but excessive external compression fails',
+    () {
+      final data = Uint8List(1100000)..[42] = 13;
+      final archive = Archive()..addFile(ArchiveFile.bytes('sample.bin', data));
+      final external = ZipEncoder().encodeBytes(archive);
+      expect(() => ExchangeArchive.open(external), throwsFormatException);
+      final safe = ExchangeArchive.open(encodeZipArchive(archive));
+      expect(safe.files['sample.bin']!.content, orderedEquals(data));
+    },
+  );
+  test(
     'separately valid NFC and NFD filenames cannot name two distinct members',
     () {
       final data = utf8.encode('An ordinary note');

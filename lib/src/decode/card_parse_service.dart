@@ -76,7 +76,10 @@ class CardParseService {
       if (encoded == null || encoded.isEmpty) {
         throw const FormatException('No character data found in PNG');
       }
-      rawJson = decodeJsonObject(boundedExchangeBase64(encoded), 'PNG character');
+      rawJson = decodeJsonObject(
+        boundedExchangeBase64(encoded),
+        'PNG character',
+      );
       avatarBytes = bytes;
       avatarExtension = '.png';
     } else if (lowerPath.endsWith('.charx')) {

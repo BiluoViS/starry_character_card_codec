@@ -140,7 +140,10 @@ class CanonicalCharacterPackageParseService {
       if (encoded == null || encoded.isEmpty) {
         throw const FormatException('No character data found in PNG');
       }
-      rawJson = decodeJsonObject(boundedExchangeBase64(encoded), 'PNG chara chunk');
+      rawJson = decodeJsonObject(
+        boundedExchangeBase64(encoded),
+        'PNG chara chunk',
+      );
       avatarBytes = bytes;
       avatarExtension = '.png';
     } else if (lowerPath.endsWith('.charx')) {
