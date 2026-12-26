@@ -114,15 +114,25 @@ class CanonicalCharacterPackageParseService {
   final Uuid _uuid;
   final DateTime Function() _clock;
 
-  Future<ParsedCanonicalCharacterPackage> parse(String filePath) async {
+  /// External cards may omit their embedded book at the caller's request.
+  /// Self-contained .starry packages always decode their complete contents.
+  Future<ParsedCanonicalCharacterPackage> parse(
+    String filePath, {
+    bool includeEmbeddedWorldbook = true,
+  }) async {
     final file = File(filePath);
     final bytes = await file.readAsBytes();
-    return parseBytes(bytes, originalFilename: file.uri.pathSegments.last);
+    return parseBytes(
+      bytes,
+      originalFilename: file.uri.pathSegments.last,
+      includeEmbeddedWorldbook: includeEmbeddedWorldbook,
+    );
   }
 
   ParsedCanonicalCharacterPackage parseBytes(
     Uint8List bytes, {
     required String originalFilename,
+    bool includeEmbeddedWorldbook = true,
   }) {
     final filePath = originalFilename;
     final lowerPath = filePath.toLowerCase();
@@ -176,6 +186,7 @@ class CanonicalCharacterPackageParseService {
     final characterJson = _normalizeLegacyCharacterJson(
       rawJson,
       warnings: warnings,
+      includeEmbeddedWorldbook: includeEmbeddedWorldbook,
     );
     final authorshipJson = _normalizeLegacyAuthorshipJson(rawJson);
     final embeddedWorldbookJson = mapOrNull(characterJson['character_book']);
@@ -544,9 +555,14 @@ class CanonicalCharacterPackageParseService {
   Map<String, dynamic> _normalizeLegacyCharacterJson(
     Map<String, dynamic> json, {
     required List<String> warnings,
+    required bool includeEmbeddedWorldbook,
   }) {
     final source =
-        normalizeExternalCharacter(json, warnings: warnings)['data']
+        normalizeExternalCharacter(
+              json,
+              warnings: warnings,
+              includeEmbeddedWorldbook: includeEmbeddedWorldbook,
+            )['data']
             as Map<String, dynamic>;
     return <String, dynamic>{
       ...source,
