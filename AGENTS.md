@@ -23,12 +23,12 @@ PNG chara chunk、CharX、JSON,以及自包含的 `.starry` 包格式。
 角色卡里的 `character_book` 会被**转成 Starry 自己的世界书格式**,原始的内嵌
 形态不保留。这是有意的设计取舍:导入后世界书作为独立实体被管理,再靠
 `WorldbookBindingReferenceType.embedded` 标记记住"它是随卡一起来的"
-(`canonical_character_package_parse_service.dart:50-57`、`:220` 写入)。
+(`canonical_character_package_parse_service.dart` 写入)。
 
 **导出时据此还原的逻辑不在本包**,而在前端
-`starry/lib/features/import/data/services/card_export_service.dart:166-184`
+Starry 宿主的角色卡导出服务（角色卡导入/导出契约）
 的 `_characterBookWorldbook`。本包的 `exportCharacterJson`
-(`encode/card_export_service.dart:167-177`)只被动接收调用方给的书 ——
+(`encode/card_export_service.dart`)只被动接收调用方给的书 ——
 往返闭环跨了两个仓,不要以为在 codec 内部就能读全。
 
 两类角色解析器共用 `normalizeExternalCharacter` 与

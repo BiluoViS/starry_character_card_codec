@@ -61,6 +61,10 @@ void main() {
               ),
             )
             as Map<String, dynamic>;
+    expect(probeExchangeAsset(bytes), (
+      kind: ExchangeAssetKind.collection,
+      container: ExchangeContainer.starry,
+    ));
     expect(manifest['package_version'], 1);
     expect(manifest.containsKey('worldbook_revisions'), isFalse);
     final decoded = codec.decode(bytes);

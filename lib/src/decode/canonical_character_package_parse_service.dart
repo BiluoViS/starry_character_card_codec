@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,6 +9,8 @@ import 'package:uuid/uuid.dart';
 
 import '../schema/starry_package_schema.dart';
 import '../schema/starry_skill_archive.dart';
+import 'bounded_exchange_file.dart';
+import 'bounded_exchange_input.dart';
 import 'character_depth_prompt.dart';
 import 'decode_utils.dart';
 import 'external_character_normalization.dart';
@@ -114,26 +115,17 @@ class CanonicalCharacterPackageParseService {
   final Uuid _uuid;
   final DateTime Function() _clock;
 
-  /// External cards may omit their embedded book at the caller's request.
-  /// Self-contained .starry packages always decode their complete contents.
-  Future<ParsedCanonicalCharacterPackage> parse(
-    String filePath, {
-    bool includeEmbeddedWorldbook = true,
-  }) async {
+  Future<ParsedCanonicalCharacterPackage> parse(String filePath) async {
     final file = File(filePath);
-    final bytes = await file.readAsBytes();
-    return parseBytes(
-      bytes,
-      originalFilename: file.uri.pathSegments.last,
-      includeEmbeddedWorldbook: includeEmbeddedWorldbook,
-    );
+    final bytes = await readBoundedExchangeFile(file.path);
+    return parseBytes(bytes, originalFilename: file.uri.pathSegments.last);
   }
 
   ParsedCanonicalCharacterPackage parseBytes(
     Uint8List bytes, {
     required String originalFilename,
-    bool includeEmbeddedWorldbook = true,
   }) {
+    const ExchangeLimits().source(bytes.length);
     final filePath = originalFilename;
     final lowerPath = filePath.toLowerCase();
     if (lowerPath.endsWith('.starry')) {
@@ -148,11 +140,14 @@ class CanonicalCharacterPackageParseService {
       if (encoded == null || encoded.isEmpty) {
         throw const FormatException('No character data found in PNG');
       }
-      rawJson = decodeJsonObject(base64Decode(encoded), 'PNG chara chunk');
+      rawJson = decodeJsonObject(
+        boundedExchangeBase64(encoded),
+        'PNG chara chunk',
+      );
       avatarBytes = bytes;
       avatarExtension = '.png';
     } else if (lowerPath.endsWith('.charx')) {
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final archive = boundedExchangeArchive(bytes).values;
       ArchiveFile? cardFile;
       ArchiveFile? avatarFile;
       for (final file in archive) {
@@ -186,7 +181,6 @@ class CanonicalCharacterPackageParseService {
     final characterJson = _normalizeLegacyCharacterJson(
       rawJson,
       warnings: warnings,
-      includeEmbeddedWorldbook: includeEmbeddedWorldbook,
     );
     final authorshipJson = _normalizeLegacyAuthorshipJson(rawJson);
     final embeddedWorldbookJson = mapOrNull(characterJson['character_book']);
@@ -555,14 +549,9 @@ class CanonicalCharacterPackageParseService {
   Map<String, dynamic> _normalizeLegacyCharacterJson(
     Map<String, dynamic> json, {
     required List<String> warnings,
-    required bool includeEmbeddedWorldbook,
   }) {
     final source =
-        normalizeExternalCharacter(
-              json,
-              warnings: warnings,
-              includeEmbeddedWorldbook: includeEmbeddedWorldbook,
-            )['data']
+        normalizeExternalCharacter(json, warnings: warnings)['data']
             as Map<String, dynamic>;
     return <String, dynamic>{
       ...source,
@@ -797,7 +786,7 @@ class CanonicalCharacterPackageParseService {
     if (file == null) {
       throw FormatException('Missing required package member: $path');
     }
-    final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+    final decoded = boundedExchangeJson(file.content);
     if (decoded is Map<String, dynamic>) return decoded;
     throw FormatException('Invalid JSON payload at $path');
   }
@@ -810,7 +799,7 @@ class CanonicalCharacterPackageParseService {
     if (file == null) {
       throw FormatException('Missing required package member: $path');
     }
-    final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+    final decoded = boundedExchangeJson(file.content);
     if (decoded is List<dynamic>) return decoded;
     if (decoded is List) return decoded.cast<dynamic>();
     throw FormatException('Invalid JSON array payload at $path');
@@ -822,7 +811,7 @@ class CanonicalCharacterPackageParseService {
   ) {
     final file = files[path];
     if (file == null) return null;
-    final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+    final decoded = boundedExchangeJson(file.content);
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) return decoded.cast<String, dynamic>();
     return null;

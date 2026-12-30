@@ -13,8 +13,8 @@ import 'decode_utils.dart';
 /// `disable`, ...).
 ///
 /// This module performs the "dialect -> canonical concept" translation mandated by
-/// `docs/prompt_session_field_mapping_matrix.md` §8.1. It never renames canonical
-/// fields to match SillyTavern (§8.3, §1): every SillyTavern key is read only as a
+/// the prompt/session field-mapping contract. It never renames canonical
+/// fields to match SillyTavern: every SillyTavern key is read only as a
 /// *fallback* when the canonical key is absent, so canonical input passes through
 /// byte-for-byte unchanged.
 

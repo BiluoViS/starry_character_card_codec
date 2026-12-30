@@ -6,7 +6,6 @@ import 'sillytavern_worldbook_dialect.dart';
 Map<String, dynamic> normalizeExternalCharacter(
   Map<String, dynamic> root, {
   required List<String> warnings,
-  bool includeEmbeddedWorldbook = true,
 }) {
   final source = mapOrNull(root['data']) ?? root;
   Object? aliased(String key) {
@@ -23,9 +22,7 @@ Map<String, dynamic> normalizeExternalCharacter(
       .toList();
   final extensions =
       mapOrNull(source['extensions']) ?? const <String, dynamic>{};
-  final embedded = includeEmbeddedWorldbook
-      ? mapOrNull(source['character_book'])
-      : null;
+  final embedded = mapOrNull(source['character_book']);
   return {
     'spec': 'chara_card_v3',
     'spec_version': '3.0',

@@ -14,6 +14,9 @@ library;
 
 export 'src/decode/canonical_character_package_parse_service.dart';
 export 'src/decode/card_parse_service.dart';
+export 'src/decode/bounded_exchange_input.dart' show ExchangeLimits;
+export 'src/decode/exchange_asset_probe.dart';
+export 'src/decode/exchange_probe_prefix.dart';
 export 'src/decode/legacy_prompt_preset.dart';
 export 'src/decode/sillytavern_worldbook_dialect.dart'
     show normalizeExternalWorldInfoPosition;

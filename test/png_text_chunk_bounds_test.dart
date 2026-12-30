@@ -118,13 +118,12 @@ void main() {
       }
     });
 
-    test('last nonempty match wins and CRC values remain unchecked', () {
+    test('one match accepts the historical placeholder CRC', () {
       final last = _text('last');
       last.setRange(last.length - 4, last.length, [0xde, 0xad, 0xbe, 0xef]);
       expect(
         extractPngTextChunk(
           _png([
-            ..._text('first'),
             ..._chunk('tEXt', ascii.encode('other\x00ignored')),
             ...last,
             ..._chunk('IEND', []),
@@ -132,6 +131,16 @@ void main() {
           'chara',
         ),
         'last',
+      );
+    });
+
+    test('two competing character payloads have no implicit winner', () {
+      expect(
+        () => extractPngTextChunk(
+          _png([..._text('first'), ..._text('last')]),
+          'chara',
+        ),
+        throwsFormatException,
       );
     });
 
